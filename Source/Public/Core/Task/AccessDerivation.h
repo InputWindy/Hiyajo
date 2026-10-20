@@ -708,6 +708,31 @@ struct FDeclaredAccess
 		MAHO_ACCESS_MEMBERS(TDecl, __VA_ARGS__);                                                        \
 	}
 
+/// @brief Declares a PLAIN FUNCTION's accesses AND binds them to that function -- the counterpart of
+///        `MAHO_DECLARE_TASK_BINDING`, for a callee that is not a task (no owner, no shape).
+///
+/// `MAHO_DECLARE_ACCESSES` alone is only a CONVENTION: a name that happens to describe a function. This one
+/// stores the function itself, so name and callee cannot drift:
+///
+///   * a typo, a deleted function, or an overload set is a compile error HERE (an overload needs an explicit
+///     `static_cast<...>`, which pins WHICH signature these accesses belong to);
+///   * the same type is a declaration like any other -- `MAHO_ACCESS_INCLUDE(FApplyDrag)` inherits it, so a task
+///     that calls the function declares "what the function touches" without repeating the fragments;
+///   * a scanner can cross-check the callee it sees at a call site against `FIntegrate::FFunction`.
+///
+/// Invoke it in the function's own namespace (it defines a struct), after the function is declared.
+/// @param TDecl The declaration's name (what a caller includes / names).
+/// @param Function The function it describes (`&FThing::Apply`, or a cast for an overload).
+/// @param ... The fragments: `MAHO_ACCESS_*` / `MAHO_ACCESS_INCLUDE` / `MAHO_ACCESS_NONE`.
+#define MAHO_DECLARE_FUNCTION_BINDING(TDecl, Function, ...)                                             \
+	struct TDecl                                                                                        \
+	{                                                                                                   \
+		MAHO_ACCESS_MEMBERS(TDecl, __VA_ARGS__);                                                        \
+                                                                                                        \
+		/** @brief The function these accesses belong to (a typo or an ambiguous overload fails HERE). */ \
+		static constexpr auto FFunction = (Function);                                                    \
+	}
+
 /// @brief Files one declaration's rows into the metadata store (called by `MAHO_DECLARE_ACCESSES`).
 ///
 /// Two things per declaration, and the FIRST is not a diagnostic: its own row (no access suffix), whose

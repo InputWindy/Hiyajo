@@ -92,6 +92,33 @@ using FTaskKey = std::uint64_t;
 /// REFUSES rather than silently sharing it with every other caller that forgot.
 inline constexpr FTaskKey INDEX_NONE = ~static_cast<FTaskKey>(0);
 
+/// @brief Folds one more value into a key (FNV-1a -- the same mixer a caller keying by a name would use).
+/// @param Key The key being built (updated in place).
+/// @param Value The value to fold in (its bytes, little-endian).
+inline void MixKey(FTaskKey& Key, std::uint64_t Value) noexcept
+{
+	for (int Byte = 0; Byte < 8; ++Byte)
+	{
+		Key ^= (Value >> (Byte * 8)) & 0xFF;
+		Key *= 0x100000001b3ull;
+	}
+}
+
+/// @brief Folds the FRAME into a STABLE key -- the one operation that turns "which node in this recording"
+///        into "which node in this frame".
+///
+/// It is the same mixer `MixKey` uses, so a recorded node and a freshly computed key agree bit for bit (a
+/// cross-frame edge is written by computing a key, so that agreement is what makes the edge possible).
+/// @param StableKey The stable half (everything that does not change from frame to frame).
+/// @param Frame The caller's absolute frame number.
+/// @return The full key.
+[[nodiscard]] inline FTaskKey FrameKey(FTaskKey StableKey, std::uint64_t Frame) noexcept
+{
+	FTaskKey Key = StableKey;
+	MixKey(Key, Frame);
+	return Key;
+}
+
 /// @brief One execution node, as the CALLER describes it: the key it is named by, and what to run.
 struct FTaskDesc
 {

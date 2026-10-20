@@ -56,6 +56,20 @@ struct FLight : ISwarm
 	void Swarm(float Dt, int Times) override;
 };
 
+/// A PLAIN function the body calls: no owner, no shape, so it is NOT a task -- but it still touches memory, and
+/// that has to be declared by someone. `MAHO_DECLARE_FUNCTION_BINDING` binds the declaration to the function
+/// itself, so the name and the callee cannot drift (a typo, or an ambiguous overload, fails at the declaration).
+/// @param Position The position to advance (written).
+/// @param Velocity The velocity to use (read).
+/// @param Dt The frame's delta time.
+inline void Integrate(float& Position, const float& Velocity, float Dt)
+{
+	Position += Velocity * Dt;
+}
+MAHO_DECLARE_FUNCTION_BINDING(FIntegrate, &Integrate,
+	MAHO_MEMORY_ACCESS_WRITE(FLight::Position),
+	MAHO_MEMORY_ACCESS_READ(FLight::Velocity));
+
 /// The definitions can live next to the declaration or out of line -- both are ordinary C++ (`override` stays on
 /// the declaration, never repeated here).
 /// @param Dt The frame's delta time.
@@ -63,7 +77,7 @@ void FLight::Swarm(float Dt)
 {
 	// The MODE is spelled at the use site: `MAHO_WRITE`/`MAHO_READ` are the markers a scanner (or a reviewer)
 	// can see, and `MAHO_WRITE` on a const object simply does not compile.
-	MAHO_WRITE(Position) += MAHO_READ(Velocity) * Dt * Drag;
+	Integrate(MAHO_WRITE(Position), MAHO_READ(Velocity), Dt * Drag);
 	++Steps;
 }
 
@@ -77,17 +91,10 @@ void FLight::Swarm(float Dt, int Times)
 	}
 }
 
-// ── (3) what this implementation touches on ONE shape, and nothing else ──────────────────────────────────
-//
-// The declaration belongs to the IMPLEMENTATION (another class implementing the same shape may touch completely
-// different memory), it is written next to the code it describes, and it names the MEMORY: `MAHO_MEMORY_ACCESS_*`
-// appends the `Region` suffix itself, so a property is named by its own name.
-//
-// It also names the NODE TYPE (`FLightSwarm`): the recorder says `Record<FLightSwarm>()`, and the frame's data
-// (`Light`, `Dt`) is supplied at submit -- never stored in the recording.
+// The task's own accesses are exactly the function's: the function DECLARED them, so the binding INHERITS that
+// declaration instead of repeating the fragments -- the same line that keeps them from drifting apart.
 MAHO_DECLARE_TASK_BINDING(FLightSwarm, FLight, Swarm, (float),
-	MAHO_MEMORY_ACCESS_WRITE(FLight::Position),
-	MAHO_MEMORY_ACCESS_READ(FLight::Velocity));
+	MAHO_ACCESS_INCLUDE(FIntegrate));
 
 // The SECOND shape of the SAME method is a different node TYPE (its own binding, its own key). Its accesses are
 // the same as the first one's, so it INHERITS them from that binding instead of repeating them -- a binding

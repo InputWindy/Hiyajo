@@ -475,6 +475,9 @@ int RunTaskGraphBackendTest()
 	using Core::FTaskSystem;
 	using Core::FTaskBuffer;
 	using Core::FTaskDispatcher;
+	using Core::FTaskSupplies;
+	using Core::TTaskArgs;
+	using Core::TTaskBatch;
 	using Core::RunTask;
 	using Core::TTaskBinding;
 	using TaskGraphTest::FFakeFrame;
@@ -1289,10 +1292,10 @@ int RunTaskGraphBackendTest()
 			// what computes keys, derives edges and puts the nodes in.
 			Check("B19 ending the recording closes it without submitting",
 				Round.End() == 2 && Owner.Ran == 0 && Ledger.Count() == 0);
-			Round.UnbindAll();
-			Round.Bind<FBinding>(Owner, Delta);
-			Round.Bind<FBinding>(Owner, Delta);
-			Check("B19 submitting puts every recorded node in", Clock.Submit(Round) == 2);
+			// The supplies come WITH the submit: the recording is structure only, so it holds no instance and
+			// no context (which is what makes it cacheable).
+			Check("B19 submitting puts every recorded node in",
+				Clock.Submit(Round, TTaskArgs<FBinding>{ Owner, Delta }, TTaskArgs<FBinding>{ Owner, Delta }) == 2);
 			Graph.Wait();
 			Check("B19 the submit fed the ledger and the nodes ran",
 				Owner.Ran == 32 && Ledger.Count() > 0);
@@ -1301,7 +1304,8 @@ int RunTaskGraphBackendTest()
 			// frame and the edges are computed at submit (the recording itself is frame-free).
 			(void)Clock.Advance(Frame + 1);
 			Check("B19 the same recording submits again at a new frame",
-				Clock.Submit(Round) == 2 && Round.SubmitCount() == 2);
+				Clock.Submit(Round, TTaskArgs<FBinding>{ Owner, Delta }, TTaskArgs<FBinding>{ Owner, Delta }) == 2
+					&& Round.SubmitCount() == 2);
 			Graph.Wait();
 			Check("B19 ... and its nodes ran a second time, under the new frame's keys", Owner.Ran == 64);
 		}
@@ -1333,10 +1337,8 @@ int RunTaskGraphBackendTest()
 					Round.Record<FIntTickNode>();
 					Round.Record<FOtherTickNode>();
 					(void)Round.End();
-					Round.UnbindAll();
-					Round.Bind<FIntTickNode>(World, Delta);
-					Round.Bind<FOtherTickNode>(Editor, Delta);
-					(void)Clock.Submit(Round);
+					(void)Clock.Submit(Round, TTaskArgs<FIntTickNode>{ World, Delta },
+						TTaskArgs<FOtherTickNode>{ Editor, Delta });
 				}
 			};
 
@@ -1401,17 +1403,13 @@ int RunTaskGraphBackendTest()
 			RoundA.Record<FBinding>();
 			const FTaskKey KeyInA = FBinding::StableKeyOf();
 			(void)RoundA.End();
-			RoundA.UnbindAll();
-			RoundA.Bind<FBinding>(Owner, Delta);
-			(void)ClockA.Submit(RoundA);
+			(void)ClockA.Submit(RoundA, TTaskArgs<FBinding>{ Owner, Delta });
 
 			RoundB.Begin();
 			RoundB.Record<FBinding>();
 			const FTaskKey KeyInB = FBinding::StableKeyOf();
 			(void)RoundB.End();
-			RoundB.UnbindAll();
-			RoundB.Bind<FBinding>(Owner, Delta);
-			(void)ClockB.Submit(RoundB);   // same shape/owner/frame ⇒ SAME key
+			(void)ClockB.Submit(RoundB, TTaskArgs<FBinding>{ Owner, Delta });   // same shape/owner/frame ⇒ SAME key
 			Graph.Wait();
 			OtherGraph.Wait();
 
@@ -1462,11 +1460,9 @@ int RunTaskGraphBackendTest()
 			Primary.Append(std::move(ChunkB));
 			Primary.Append(std::move(ChunkC));
 			Check("B22 the primary holds every chunk's nodes", Primary.End() == 3);
-			Primary.UnbindAll();
-			Primary.Bind<FBinding>(A, DeltaA);
-			Primary.Bind<FBinding>(B, DeltaB);
-			Primary.Bind<FBinding>(C, DeltaC);
-			Check("B22 ... and submits them in one call", Clock.Submit(Primary) == 3);
+			Check("B22 ... and submits them in one call",
+				Clock.Submit(Primary, TTaskArgs<FBinding>{ A, DeltaA }, TTaskArgs<FBinding>{ B, DeltaB },
+					TTaskArgs<FBinding>{ C, DeltaC }) == 3);
 			Graph.Wait();
 			Check("B22 the primary's submit ran all three chunks on their own owners",
 				A.Ran == 1 && B.Ran == 2 && C.Ran == 3);
@@ -1532,25 +1528,26 @@ int RunTaskGraphBackendTest()
 			int Delta = 1;
 
 			FThreadPool GuardPool(2);
-			FTaskSystem System(GuardPool);
+			FMemoryAccessLedger Ledger(1);            // the USER object: what the declarations are worth
+			FTaskSystem System(GuardPool, Ledger);
 			FTaskBuffer Buffer;
 			Buffer.Begin();
 			Buffer.Record<FBindingRow>();
 			(void)Buffer.End();
 
 			Check("B25 a submission before Initialize is refused",
-				System.Submit(Buffer) == 0 && Owner.Ran == 0);
+				System.Submit(Buffer, TTaskArgs<FBindingRow>{ Owner, Delta }) == 0 && Owner.Ran == 0);
 			Check("B25 a submission with no frame open is refused",
-				System.Initialize() && System.Submit(Buffer) == 0 && Owner.Ran == 0);
+				System.Initialize() && System.Submit(Buffer, TTaskArgs<FBindingRow>{ Owner, Delta }) == 0
+					&& Owner.Ran == 0);
 
 			const std::uint64_t Opened = System.Advance(5);
 			Check("B25 a frame cannot go backwards (the open frame is kept)",
 				Opened == 5 && System.Advance(4) == 5 && System.Slot() == 5 % 1);
 
 			// ... and with a frame open it goes in, as usual.
-			Buffer.UnbindAll();
-			Buffer.Bind<FBindingRow>(Owner, Delta);
-			Check("B25 with a frame open the same buffer submits", System.Submit(Buffer) == 1);
+			Check("B25 with a frame open the same buffer submits",
+				System.Submit(Buffer, TTaskArgs<FBindingRow>{ Owner, Delta }) == 1);
 			System.Wait();
 			Check("B25 ... and ran", Owner.Ran == Delta);
 		}
@@ -1628,7 +1625,8 @@ int RunTaskGraphBackendTest()
 			int Delta = 5;
 
 			FThreadPool SystemPool(2);
-			FTaskSystem System(SystemPool, 2);          // K = 2 -- ONE number for ledger and dispatcher
+			FMemoryAccessLedger Ledger(2);              // K = 2 -- ONE number for ledger and dispatcher
+			FTaskSystem System(SystemPool, Ledger, 2);
 			Check("B23 the system comes up on a pool it does not own", System.Initialize());
 			Check("B23 ... and reports the one K", System.FramesInFlight() == 2);
 
@@ -1659,21 +1657,22 @@ int RunTaskGraphBackendTest()
 			CachedForSlot1.Begin();
 			CachedForSlot1.Record<FBinding>();
 			(void)CachedForSlot1.End();
-			CachedForSlot1.UnbindAll();
-			CachedForSlot1.Bind<FBinding>(Owner, Delta);
 			Check("B23 a recording made for another slot is refused",
-				System.Submit(CachedForSlot1) == 0 && Owner.Ran == 0 && System.Remembered() == 0);
+				System.Submit(CachedForSlot1, TTaskArgs<FBinding>{ Owner, Delta }) == 0 && Owner.Ran == 0
+					&& Ledger.Count() == 0);
 
 			// ... and at its own slot it goes in -- twice, two frames apart, which is the cache.
 			(void)System.Advance(3);                    // slot 1
-			Check("B23 the same recording is accepted on its own slot", System.Submit(CachedForSlot1) == 1);
+			Check("B23 the same recording is accepted on its own slot",
+				System.Submit(CachedForSlot1, TTaskArgs<FBinding>{ Owner, Delta }) == 1);
 			System.Wait();
 			(void)System.Advance(4);                    // slot 0
 			(void)System.Advance(5);                    // slot 1 -- the cached recording again
-			Check("B23 the cached recording is submitted again on its slot", System.Submit(CachedForSlot1) == 1);
+			Check("B23 the cached recording is submitted again on its slot",
+				System.Submit(CachedForSlot1, TTaskArgs<FBinding>{ Owner, Delta }) == 1);
 			System.Wait();
 			Check("B23 both submissions ran, and the derivation did not grow with the frames",
-				Owner.Ran == 2 * Delta && System.Remembered() <= 4);
+				Owner.Ran == 2 * Delta && Ledger.Count() <= 4);
 			System.OnAdvance.Unbind(Subscription);
 		}
 
@@ -1685,7 +1684,8 @@ int RunTaskGraphBackendTest()
 			float Dt = 0.5f;
 
 			FThreadPool Pool(2);
-			FTaskSystem System(Pool);                     // K = 1: the simplest correct policy
+			FMemoryAccessLedger Ledger(1);
+			FTaskSystem System(Pool, Ledger);             // K = 1: the simplest correct policy
 			Check("B30 (1-3) the class implements the task and the layer's system comes up",
 				System.Initialize());
 
@@ -1698,9 +1698,8 @@ int RunTaskGraphBackendTest()
 				Frame.NodeCount() == 1);
 
 			(void)System.Advance(1);
-			Frame.UnbindAll();
-			Frame.Bind<DemoLayer::FLightSwarm>(Light, Dt);
-			Check("B30 the recording submits at the open frame", System.Submit(Frame) == 1);
+			Check("B30 the recording submits at the open frame",
+				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
 			System.Wait();
 			Check("B30 the node ran the CLASS's own method (Position = Velocity * Dt)",
 				Light.Position.Get() == 1.5f && Light.Steps == 1);
@@ -1709,7 +1708,8 @@ int RunTaskGraphBackendTest()
 			// recording names two nodes. That is the whole reason recording is frame-free.
 			(void)System.Advance(2);
 			Check("B30 the same recording is submitted again at the next frame",
-				System.Submit(Frame) == 1 && Frame.SubmitCount() == 2);
+				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt }) == 1
+					&& Frame.SubmitCount() == 2);
 			System.Wait();
 			Check("B30 ... and the class ran twice, once per frame's node",
 				Light.Position.Get() == 3.0f && Light.Steps == 2);
@@ -1725,7 +1725,8 @@ int RunTaskGraphBackendTest()
 			float Dt = 0.5f;
 
 			FThreadPool Pool(2);
-			FTaskSystem System(Pool);
+			FMemoryAccessLedger Ledger(1);
+			FTaskSystem System(Pool, Ledger);
 			System.Initialize();
 
 			FTaskBuffer Template;
@@ -1742,11 +1743,9 @@ int RunTaskGraphBackendTest()
 				System.Submit(Template) == 0 && Lights[0].Steps == 0 && Lights[1].Steps == 0);
 
 			// One supply PER RECORDED NODE, in recorded order -- the pairing is visible at the call site.
-			Template.UnbindAll();
-			Template.Bind<DemoLayer::FLightSwarm>(Lights[0], Dt);
-			Template.Bind<DemoLayer::FLightSwarm>(Lights[1], Dt);
 			Check("B31 the supplies line up with the recording, one per node",
-				System.Submit(Template) == 2);
+				System.Submit(Template, TTaskArgs<DemoLayer::FLightSwarm>{ Lights[0], Dt },
+					TTaskArgs<DemoLayer::FLightSwarm>{ Lights[1], Dt }) == 2);
 			System.Wait();
 			Check("B31 both nodes ran, each on its own instance",
 				Lights[0].Position.Get() == 1.0f && Lights[1].Position.Get() == 3.0f);
@@ -1754,9 +1753,8 @@ int RunTaskGraphBackendTest()
 			// The SAME recording, next frame, a DIFFERENT supply (one entry): the SECOND node has no supply, so
 			// it is refused -- and the first one still runs.
 			(void)System.Advance(2);
-			Template.UnbindAll();
-			Template.Bind<DemoLayer::FLightSwarm>(Lights[0], Dt);
-			Check("B31 the same recording runs on another instance", System.Submit(Template) == 1);
+			Check("B31 the same recording runs on another instance",
+				System.Submit(Template, TTaskArgs<DemoLayer::FLightSwarm>{ Lights[0], Dt }) == 1);
 			System.Wait();
 			Check("B31 ... and only the supplied instance moved",
 				Lights[0].Position.Get() == 2.0f && Lights[1].Position.Get() == 3.0f
@@ -1775,7 +1773,8 @@ int RunTaskGraphBackendTest()
 			float Dt = 0.5f;
 
 			FThreadPool Pool(2);
-			FTaskSystem System(Pool);
+			FMemoryAccessLedger Ledger(1);
+			FTaskSystem System(Pool, Ledger);
 			System.Initialize();
 
 			FTaskBuffer Batch;
@@ -1784,9 +1783,8 @@ int RunTaskGraphBackendTest()
 			Batch.End();
 
 			(void)System.Advance(1);
-			Batch.UnbindAll();
-			Batch.Bind<DemoLayer::FLightSwarm>(std::span{ Lights }, Dt);
-			Check("B32 a runtime-sized recording is supplied by ONE batch", System.Submit(Batch) == Count);
+			Check("B32 a runtime-sized recording is supplied by ONE batch",
+				System.Submit(Batch, TTaskBatch<DemoLayer::FLightSwarm>{ std::span{ Lights }, Dt }) == Count);
 			System.Wait();
 			Check("B32 every instance ran exactly once, in recorded order",
 				Lights[0].Position.Get() == 0.5f && Lights[1].Position.Get() == 1.0f
@@ -1805,7 +1803,8 @@ int RunTaskGraphBackendTest()
 			int Times = 3;                                  // contexts are taken BY REFERENCE: name them
 
 			FThreadPool Pool(2);
-			FTaskSystem System(Pool);
+			FMemoryAccessLedger Ledger(1);
+			FTaskSystem System(Pool, Ledger);
 			System.Initialize();
 
 			FTaskBuffer Frame;
@@ -1816,12 +1815,10 @@ int RunTaskGraphBackendTest()
 			Frame.End();
 
 			(void)System.Advance(1);
-			Frame.UnbindAll();
-			Frame.Bind<DemoLayer::FLightSwarm>(Fast, Dt);
-			Frame.Bind<DemoLayer::FLightSwarmTimes>(Slow, Dt, Times);
-			Frame.Bind<DemoLayer::FLightSwarm>(Slow, Dt);
 			Check("B33 a recording of different node types is supplied in the same order",
-				System.Submit(Frame) == 3);
+				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Fast, Dt },
+					TTaskArgs<DemoLayer::FLightSwarmTimes>{ Slow, Dt, Times },
+					TTaskArgs<DemoLayer::FLightSwarm>{ Slow, Dt }) == 3);
 			System.Wait();
 
 			// Fast: 2 * 0.5 = 1.  Slow: 3 steps of 4 * 0.5 = 6, then one more step = 8 (the ledger ordered the
@@ -1831,8 +1828,9 @@ int RunTaskGraphBackendTest()
 					&& Fast.Steps == 1 && Slow.Steps == 4);
 		}
 
-		// B34: a recording whose node count comes from DATA -- recorded in a loop, bound one supply at a time
-		// (`BindOne`): the runtime-length form of `Bind`.
+		// B34: a recording whose node count comes from DATA -- recorded in a loop, and supplied the same way. A
+		// runtime-length list mixes types, so the supply entries are collected in the caller's own list
+		// (`FTaskSupplies`), which is what stores them (a submit takes views of it).
 		{
 			constexpr int Count = 4;
 			Maho::DemoLayer::FLight Lights[Count];
@@ -1843,13 +1841,14 @@ int RunTaskGraphBackendTest()
 			float Dt = 0.5f;
 
 			FThreadPool Pool(2);
-			FTaskSystem System(Pool);
+			FMemoryAccessLedger Ledger(1);
+			FTaskSystem System(Pool, Ledger);
 			System.Initialize();
 
 			// The layer decides the shape of its work from the data: "every other light takes 3 steps".
 			FTaskBuffer Dynamic;
+			FTaskSupplies Supplies;
 			Dynamic.Begin();
-			Dynamic.UnbindAll();
 			for (int Index = 0; Index < Count; ++Index)
 			{
 				if (Index % 2 == 0)
@@ -1868,49 +1867,51 @@ int RunTaskGraphBackendTest()
 			{
 				if (Index % 2 == 0)
 				{
-					Dynamic.Bind<DemoLayer::FLightSwarm>(Lights[Index], Dt);
+					Supplies.Add(TTaskArgs<DemoLayer::FLightSwarm>{ Lights[Index], Dt });
 				}
 				else
 				{
-					Dynamic.Bind<DemoLayer::FLightSwarmTimes>(Lights[Index], Dt, Times);
+					Supplies.Add(TTaskArgs<DemoLayer::FLightSwarmTimes>{ Lights[Index], Dt, Times });
 				}
 			}
 
 			(void)System.Advance(1);
-			Check("B34 a data-shaped recording binds one supply per node at runtime",
-				System.Submit(Dynamic) == Count);
+			Check("B34 a data-shaped recording takes one supply per node, at runtime",
+				System.Submit(Dynamic, Supplies) == Count);
 			System.Wait();
 
 			// Even nodes: one step (v * 0.5). Odd nodes: three steps (v * 0.5 * 3).
-			Check("B34 every node ran with the supply bound in ITS iteration",
+			Check("B34 every node ran with the supply added in ITS iteration",
 				Lights[0].Position.Get() == 0.5f && Lights[1].Position.Get() == 3.0f
 					&& Lights[2].Position.Get() == 1.5f && Lights[3].Position.Get() == 6.0f);
 		}
 
-		// B35: the ORDER RULES -- `Bind` does not wait for `Advance` (it only writes the recording's supplies),
-		// and it does not have to be repeated every frame (the supplies stay, `Submit` resets its own cursors).
+		// B35: the ORDER RULES -- a supply is a SUBMIT argument, so it has no order rule against `Advance`;
+		// what it must outlive is the submit call (the instances and contexts it points at, not the entry).
 		{
 			Maho::DemoLayer::FLight Light;
 			Light.Velocity.Edit() = 2.0f;
 			float Dt = 0.5f;
 
 			FThreadPool Pool(2);
-			FTaskSystem System(Pool);
+			FMemoryAccessLedger Ledger(1);
+			FTaskSystem System(Pool, Ledger);
 			System.Initialize();
 
 			FTaskBuffer Frame;
 			Frame.Begin();
 			Frame.Record<DemoLayer::FLightSwarm>();
 			Frame.End();
-			Frame.Bind<DemoLayer::FLightSwarm>(Light, Dt);   // BEFORE any frame was opened
 
 			(void)System.Advance(1);
-			Check("B35 binding before a frame is open is fine (no order rule)", System.Submit(Frame) == 1);
+			Check("B35 a supply handed in before a frame is open is fine (no order rule)",
+				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
 			System.Wait();
 
-			// ... and the SAME binding serves the next frames: nothing is re-bound, nothing is re-recorded.
+			// ... and the SAME recording is submitted again with the same supply: nothing is re-recorded.
 			(void)System.Advance(2);
-			Check("B35 a one-time binding serves the next frame", System.Submit(Frame) == 1);
+			Check("B35 the same recording and supply serve the next frame",
+				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
 			System.Wait();
 			Check("B35 ... and it ran again on the same instance",
 				Light.Position.Get() == 2.0f && Light.Steps == 2);
@@ -1924,7 +1925,8 @@ int RunTaskGraphBackendTest()
 			float Dt = 0.1f;
 
 			FThreadPool Pool(2);
-			FTaskSystem System(Pool, 2);              // K = 2
+			FMemoryAccessLedger Ledger(2);
+			FTaskSystem System(Pool, Ledger, 2);      // K = 2
 			System.Initialize();
 
 			std::uint64_t Slot = 0;
@@ -1940,13 +1942,12 @@ int RunTaskGraphBackendTest()
 			Frame.Begin();
 			Frame.Record<DemoLayer::FLightSwarm>();
 			Frame.End();
-			Frame.Bind<DemoLayer::FLightSwarm>(Light, Dt);
 
 			(void)System.Advance(1);
-			(void)System.Submit(Frame);
+			(void)System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt });
 			System.Wait();
 			(void)System.Advance(3);                  // frame 2 was never simulated
-			(void)System.Submit(Frame);
+			(void)System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt });
 			System.Wait();
 			(void)System.Advance(5);                  // K = 2 ⇒ frames <= 3 are ended
 			Check("B36 a jumping counter retires by FRAME, not by call count", Retired == 3);
@@ -2013,12 +2014,30 @@ int RunTaskGraphBackendTest()
 			std::size_t Inherited = 0;
 			ForEachDeclaredAccess<Maho::DemoLayer::FLightSwarmTimes>(
 				[&](std::string_view, Core::EMemoryAccess) { ++Inherited; });
-			Check("B38b a binding can be INCLUDED: the accesses are inherited, the name is its own",
+						Check("B38b a binding can be INCLUDED: the accesses are inherited, the name is its own",
 				Inherited == 2
 					&& Maho::DemoLayer::FLightSwarmTimes::TagName
 						== std::string_view("FLight|Swarm|(float, int)"));
 		}
 
+		// B42: `MAHO_DECLARE_FUNCTION_BINDING` -- a PLAIN function's accesses, BOUND to the function itself (the
+		// pointer pins the signature), and INHERITED by the task binding that calls it (DemoLayer's `FLightSwarm`
+		// declares exactly that: `MAHO_ACCESS_INCLUDE(FIntegrate)`).
+		{
+			static_assert(
+				std::is_same_v<std::remove_const_t<decltype(Maho::DemoLayer::FIntegrate::FFunction)>,
+					void (*)(float&, const float&, float)>);
+
+			std::size_t FunctionRows = 0;
+			std::size_t TaskRows = 0;
+			ForEachDeclaredAccess<Maho::DemoLayer::FIntegrate>(
+				[&](std::string_view, Core::EMemoryAccess) { ++FunctionRows; });
+			ForEachDeclaredAccess<Maho::DemoLayer::FLightSwarm>(
+				[&](std::string_view, Core::EMemoryAccess) { ++TaskRows; });
+
+			Check("B42 a plain function's accesses are bound to it and inherited by the task that calls it",
+				FunctionRows == 2 && TaskRows == 2);
+		}
 	}
 
 	std::printf("[tg] RESULT failures=%d\n", GBackendFailures);
