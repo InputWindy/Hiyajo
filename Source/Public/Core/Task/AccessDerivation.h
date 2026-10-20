@@ -792,16 +792,10 @@ void ForEachDeclaredAccess(TVisitor&& Visit)
 }
 
 // ── 4. the derivation ──────────────────────────────────────────────────────────────────────────────────
-
-/// @brief What one derivation produced: the earlier keys this item must wait for.
-///
-/// Nothing else: with reads and writes, every hazard has a direction, and a work item's SEMANTIC conflicts
-/// (a double create, a use after destroy) belong to whoever owns those lifetimes.
-struct FDerivationResult
-{
-	/// @brief The earlier keys this item must wait for (its derived predecessors).
-	std::vector<FTaskKey> Predecessors{};
-};
+//
+// What a derivation produces is `FTaskEdges` (`Core/Task/TaskBuilder.h`) -- the SAME type a recording stores a
+// thunk for and a submit hands to the graph. One vocabulary across the seam, so "derived predecessors" cannot
+// drift from "the edges a node carries".
 
 /// @brief Remembers who touched what memory -- the ordering FRONTIER of every region -- and derives an item's
 ///        predecessors from it.
@@ -850,11 +844,11 @@ public:
 	/// @return The earlier keys it must wait for.
 	template <typename TDecl>
 		requires CHasDeclaredAccesses<TDecl>
-	[[nodiscard]] FDerivationResult Record(FTaskKey Key, std::uint64_t Frame, const void* Instance = nullptr)
+	[[nodiscard]] FTaskEdges Record(FTaskKey Key, std::uint64_t Frame, const void* Instance = nullptr)
 	{
 		using FDeclaredList = typename TDecl::List;   // the declaration, as the compiler composed it
 		PruneExemptions(Frame);
-		FDerivationResult Result;
+		FTaskEdges Result;
 		ApplyAll(Result, Key, Frame, Instance, FDeclaredList{});
 		return Result;
 	}
@@ -936,7 +930,7 @@ private:
 	/// @param Frame The frame it belongs to.
 	/// @param Access The one access to apply.
 	/// @param bHandover Whether the region is a hand-off channel (a READ then derives no writer edge).
-	void ApplyAccess(FDerivationResult& OutResult, FTaskKey Key, std::uint64_t Frame,
+	void ApplyAccess(FTaskEdges& OutResult, FTaskKey Key, std::uint64_t Frame,
 		const FMemoryAccess& Access);
 
 	/// @brief Expands a declaration's type list into one `ApplyAccess` per access (compile-time, no array).
@@ -945,7 +939,7 @@ private:
 	/// @param Key The item's key.
 	/// @param Frame The frame it belongs to.
 	template <typename... TAccesses>
-	void ApplyAll(FDerivationResult& OutResult, FTaskKey Key, std::uint64_t Frame,
+	void ApplyAll(FTaskEdges& OutResult, FTaskKey Key, std::uint64_t Frame,
 		const void* Instance, TTypeList<TAccesses...>)
 	{
 		(ApplyAccess(OutResult, Key, Frame,
@@ -1042,7 +1036,7 @@ inline void FMemoryAccessLedger::ReportChainBreak(const void* Region) const
 	std::fflush(stderr);
 }
 
-inline void FMemoryAccessLedger::ApplyAccess(FDerivationResult& OutResult, FTaskKey Key, std::uint64_t Frame,
+inline void FMemoryAccessLedger::ApplyAccess(FTaskEdges& OutResult, FTaskKey Key, std::uint64_t Frame,
 	const FMemoryAccess& Access)
 {
 	const auto AddPredecessor = [&OutResult, Key](FTaskKey Candidate)

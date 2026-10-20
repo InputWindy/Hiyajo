@@ -74,6 +74,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Maho
 {
@@ -118,6 +119,17 @@ inline void MixKey(FTaskKey& Key, std::uint64_t Value) noexcept
 	MixKey(Key, Frame);
 	return Key;
 }
+
+/// @brief What ONE node must wait for: the earlier keys it carries as predecessors.
+///
+/// The ONE edge type, shared by both sides of the seam: the derivation (`FMemoryAccessLedger::Record`) produces
+/// it, a recording stores a thunk that produces it, and a submit hands it to the graph. Empty is the ordinary
+/// answer (the node named nothing that is still in flight).
+struct FTaskEdges
+{
+	/// @brief The earlier keys this node waits for.
+	std::vector<FTaskKey> Predecessors{};
+};
 
 /// @brief One execution node, as the CALLER describes it: the key it is named by, and what to run.
 struct FTaskDesc

@@ -7,7 +7,9 @@
 #include <Core/Task/AccessDerivation.h>
 #include <Core/Task/Task.h>
 #include <Core/Task/TaskBuilder.h>
+#include <Core/Task/TaskBuffer.h>
 #include <Core/Task/TaskDispatch.h>
+#include <Core/Task/TaskBinding.h>
 #include <DemoLayer.h>           // the APPLICATION layer this file drives (task + class + binding, no tests)
 #include <Core/Task/TaskGraph.h>
 #include <Core/Task/ThreadPool.h>
@@ -463,7 +465,7 @@ namespace
 
 int RunTaskGraphBackendTest()
 {
-	using Core::FDerivationResult;
+	using Core::FTaskEdges;
 	using Core::CTaskRunnable;
 	using Core::CTaskShape;
 	using Core::FMemoryAccessLedger;
@@ -983,7 +985,7 @@ int RunTaskGraphBackendTest()
 				const FTaskKey Writer = KeyOf("B16.Writer");
 				(void)Ledger.Record<TaskGraphTest::B16_Write>(Writer, 0);
 
-				const FDerivationResult Derived =
+				const FTaskEdges Derived =
 					Ledger.Record<TaskGraphTest::B16_Read>(KeyOf("B16.Reader"), 0);
 				Check("B16 a reader is derived after the writer of the same memory",
 					Derived.Predecessors.size() == 1 && Derived.Predecessors[0] == Writer);
@@ -997,12 +999,12 @@ int RunTaskGraphBackendTest()
 				const FTaskKey FirstWriter = KeyOf("B16.Writer1");
 				const FTaskKey SecondWriter = KeyOf("B16.Writer2");
 				(void)Ledger.Record<TaskGraphTest::B16_Write>(FirstWriter, 0);
-				const FDerivationResult Chained =
+				const FTaskEdges Chained =
 					Ledger.Record<TaskGraphTest::B16_Write>(SecondWriter, 0);
 				Check("B16 a writer waits for the previous writer",
 					Chained.Predecessors.size() == 1 && Chained.Predecessors[0] == FirstWriter);
 
-				const FDerivationResult Derived =
+				const FTaskEdges Derived =
 					Ledger.Record<TaskGraphTest::B16_Read>(KeyOf("B16.Reader2"), 0);
 				Check("B16 a reader names the NEAREST writer only (the older one is transitively ordered)",
 					Derived.Predecessors.size() == 1 && Derived.Predecessors[0] == SecondWriter);
@@ -1020,12 +1022,12 @@ int RunTaskGraphBackendTest()
 				(void)Ledger.Record<TaskGraphTest::B16_Read>(SecondReader, 0);
 
 				const FTaskKey SecondWriter = KeyOf("B16.WarWriter2");
-				const FDerivationResult War =
+				const FTaskEdges War =
 					Ledger.Record<TaskGraphTest::B16_Write>(SecondWriter, 0);
 				Check("B16 a write waits for the writer AND everyone reading since",
 					War.Predecessors.size() == 3);
 
-				const FDerivationResult After =
+				const FTaskEdges After =
 					Ledger.Record<TaskGraphTest::B16_Read>(KeyOf("B16.WarReader3"), 0);
 				Check("B16 ... and the readers it waited for are cleared by its own write",
 					After.Predecessors.size() == 1 && After.Predecessors[0] == SecondWriter);
@@ -1035,7 +1037,7 @@ int RunTaskGraphBackendTest()
 			{
 				FMemoryAccessLedger Ledger(4);
 				(void)Ledger.Record<TaskGraphTest::B16_Read>(KeyOf("B16.ReaderA"), 0);
-				const FDerivationResult Derived =
+				const FTaskEdges Derived =
 					Ledger.Record<TaskGraphTest::B16_Read>(KeyOf("B16.ReaderB"), 0);
 				Check("B16 two readers of the same memory derive no edge", Derived.Predecessors.empty());
 			}
@@ -1047,7 +1049,7 @@ int RunTaskGraphBackendTest()
 				const FTaskKey Destroyer = KeyOf("B16.Destroyer");
 				(void)Ledger.Record<TaskGraphTest::B16_Write>(Destroyer, 0);
 
-				const FDerivationResult Reuse =
+				const FTaskEdges Reuse =
 					Ledger.Record<TaskGraphTest::B16_Write>(KeyOf("B16.Reuser"), 0);
 				Check("B16 a destroy is just a write: the next user is ordered after it",
 					Reuse.Predecessors.size() == 1 && Reuse.Predecessors[0] == Destroyer);
@@ -1061,9 +1063,9 @@ int RunTaskGraphBackendTest()
 				(void)Ledger.Record<TaskGraphTest::B16_ChannelWrite>(Producer, 0);
 				Ledger.Exempt(Core::RegionToken<TaskGraphTest::FB16ChannelRegion>(), Producer, Consumer, 0);
 
-				const FDerivationResult Derived =
+				const FTaskEdges Derived =
 					Ledger.Record<TaskGraphTest::B16_Read>(Consumer, 0);   // different region!
-				const FDerivationResult HandedOff =
+				const FTaskEdges HandedOff =
 					Ledger.Record<TaskGraphTest::B16_ChannelWrite>(KeyOf("B16.Consumer2"), 0);
 				Check("B16 an exemption removes exactly the pair it names",
 					Derived.Predecessors.empty() && HandedOff.Predecessors.size() == 1);
@@ -1079,12 +1081,12 @@ int RunTaskGraphBackendTest()
 				(void)Ledger.Record<TaskGraphTest::B16_Write>(KeyOf("B16.Old"), 10);
 
 				// Frame 11: a reader still sees it (one frame old).
-				const FDerivationResult SameFrame =
+				const FTaskEdges SameFrame =
 					Ledger.Record<TaskGraphTest::B16_Read>(KeyOf("B16.Near"), 11);
 				Check("B16 a one-frame-old writer is still ordered against", SameFrame.Predecessors.size() == 1);
 
 				// Frame 12: the writer is K = 2 frames old ⇒ dropped, and the reader that followed it too.
-				const FDerivationResult Aged =
+				const FTaskEdges Aged =
 					Ledger.Record<TaskGraphTest::B16_Read>(KeyOf("B16.Far"), 12);
 				Check("B16 an accessor K frames old ages out without anyone calling Forget",
 					Aged.Predecessors.empty() && Ledger.Count() == 2);
@@ -1097,7 +1099,7 @@ int RunTaskGraphBackendTest()
 				const FTaskKey Writer = KeyOf("B16.HelperWriter");
 				(void)Ledger.Record<TaskGraphTest::B16_Helper>(Writer, 0);
 
-				const FDerivationResult Caller =
+				const FTaskEdges Caller =
 					Ledger.Record<TaskGraphTest::B16_Caller>(KeyOf("B16.Caller"), 0);
 				Check("B16 a declaration that INCLUDES another inherits its accesses",
 					Caller.Predecessors.size() == 1 && Caller.Predecessors[0] == Writer);
@@ -1116,7 +1118,7 @@ int RunTaskGraphBackendTest()
 				const FTaskKey Writer = KeyOf("B16.DiamondWriter");
 				(void)Ledger.Record<TaskGraphTest::B16_Helper>(Writer, 0);
 
-				const FDerivationResult Diamond =
+				const FTaskEdges Diamond =
 					Ledger.Record<TaskGraphTest::B16_Diamond>(KeyOf("B16.Diamond"), 0);
 				Check("B16 a diamond in a declaration tree stays harmless (one edge, no self-edge)",
 					Diamond.Predecessors.size() == 1 && Diamond.Predecessors[0] == Writer);
@@ -1197,7 +1199,7 @@ int RunTaskGraphBackendTest()
 				const FTaskKey Writer = KeyOf("B17.ShapeWriter");
 				(void)Ledger.Record<TaskGraphTest::B17_Tick_Execute>(Writer, 0);
 
-				const Core::FDerivationResult Derived = Ledger.Record<FTickRow>(KeyOf("B17.ShapeRunner"), 0);
+				const Core::FTaskEdges Derived = Ledger.Record<FTickRow>(KeyOf("B17.ShapeRunner"), 0);
 				Check("B17 a binding feeds the ledger: the run is ordered after the last writer",
 					Derived.Predecessors.size() == 1 && Derived.Predecessors[0] == Writer);
 			}
@@ -1243,7 +1245,7 @@ int RunTaskGraphBackendTest()
 			FMemoryAccessLedger Ledger(2);
 			const FTaskKey Earlier = KeyOf("B18.Earlier");
 			(void)Ledger.Record<TaskGraphTest::B17_Tick_Execute>(Earlier, Round);
-			const FDerivationResult Edges = FBinding::Derive(Ledger, Key, Round, nullptr);
+			const FTaskEdges Edges = FBinding::Derive(Ledger, Key, Round, nullptr);
 			Check("B18 the binding derives the edges from the shape's declaration",
 				Edges.Predecessors.size() == 1 && Edges.Predecessors[0] == Earlier);
 
@@ -1514,7 +1516,7 @@ int RunTaskGraphBackendTest()
 				// (the declaration lives at namespace scope, below -- a local struct cannot be the tag)
 				B24_PropertyHolder Holder;
 				Holder.Position.Edit() = 3;
-				const FDerivationResult Derived = Ledger.Record<B24_PropertyWrite>(KeyOf("B24.Later"), 1);
+				const FTaskEdges Derived = Ledger.Record<B24_PropertyWrite>(KeyOf("B24.Later"), 1);
 				Check("B24 a declared property region derives an edge", Derived.Predecessors.size() == 1);
 			}
 		}
@@ -1569,12 +1571,12 @@ int RunTaskGraphBackendTest()
 
 			const FTaskKey WriteA = KeyOf("B27.A");
 			(void)Ledger.Record<B24_PropertyWrite>(WriteA, 1, &A);
-			const Core::FDerivationResult ReadB =
+			const Core::FTaskEdges ReadB =
 				Ledger.Record<B24_PropertyWrite>(KeyOf("B27.B"), 1, &B);
 			Check("B27 the same property region on ANOTHER instance does not order (two pieces of memory)",
 				ReadB.Predecessors.empty());
 
-			const Core::FDerivationResult ReadA =
+			const Core::FTaskEdges ReadA =
 				Ledger.Record<B24_PropertyWrite>(KeyOf("B27.A2"), 1, &A);
 			Check("B27 ... but on the SAME instance it does",
 				ReadA.Predecessors.size() == 1 && ReadA.Predecessors[0] == WriteA);

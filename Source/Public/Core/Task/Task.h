@@ -7,7 +7,7 @@
 /// call. As an INTERFACE it is the abstract base an owner inherits: `MAHO_DECLARE_TASK_METHOD_OVERRIDE` emits
 /// one pure virtual per shape, all named after the method, so the compiler -- not a convention -- is what
 /// says "this class may use this task". What memory a shape touches is NOT here: that belongs to the
-/// implementation's BINDING (`MAHO_DECLARE_TASK_BINDING` in `Core/Task/TaskDispatch.h`).
+/// implementation's BINDING (`MAHO_DECLARE_TASK_BINDING` in `Core/Task/TaskBinding.h`).
 ///
 ///     // ── the METHOD's accesses first: a task is a function before it is a task ──
 ///     struct FMyBufferRegion {};
