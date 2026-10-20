@@ -165,10 +165,11 @@ public:
 
 	/// @brief SUBMITS a recorded buffer at the frame that is open now -- Vulkan's `vkQueueSubmit`.
 	///
-	/// This is where the frame-dependent factors are INJECTED: per recorded node the key becomes the stable key
-	/// with this frame folded in (`FrameKey`), the node's edges are derived THEN (the only moment the user object
-	/// is touched), and its body is built from the matching supply. The description is COPIED, so the buffer
-	/// survives and can be submitted again at a later frame -- which is what makes a recording cacheable.
+	/// This is where the frame-dependent factors are INJECTED: per recorded node the key is composed with
+	/// `CombineKey` (the recording's static half, the supplied instance, this frame), the node's edges are derived
+	/// THEN (the only moment the user object is touched), and its body is built from the matching supply. The
+	/// description is COPIED, so the buffer survives and can be submitted again at a later frame -- which is what
+	/// makes a recording cacheable.
 	///
 	/// Supplies are matched in this order: a BATCH of the node's type takes it first (that is what a batch
 	/// declares: "every node of this type is mine"); otherwise the next ALIGNED entry, which has to be for the
@@ -248,9 +249,10 @@ public:
 				continue;
 			}
 
-			// The frame is injected HERE, and nowhere earlier: that is why a recording has no frame in it and can
-			// be cached across frames.
-			const FTaskKey Key = FrameKey(Node.StableKey, CurrentFrame);
+			// The key is composed HERE, from the two sources and nowhere else: the recording's STATIC half, and the
+			// two things only a submit knows (which object, which frame). That is why a recording has no frame and
+			// no instance in it -- and why it can be cached and replayed on other objects.
+			const FTaskKey Key = CombineKey(Node.StaticKey, Instance, CurrentFrame);
 
 			Merged.assign(Buffer.Shared.begin(), Buffer.Shared.end());   // reuses capacity
 			const FTaskEdges Edges = Node.Edges(static_cast<void*>(&User), Key, CurrentFrame, Instance);

@@ -51,9 +51,10 @@ inline constexpr std::uint64_t kAnySlot = ~static_cast<std::uint64_t>(0);
 
 /// @brief What a RECORDABLE type promises a recording -- the ONE hole the declaration layer fills.
 ///
-/// A recording stores three recipes per node, and all three come from the type it names:
+/// A recording stores three things per node, and all three come from the type it names:
 ///
-///   * `StableKey(Occurrence)` -- the frame-free half of the key (the frame is folded in at submit);
+///   * `StaticKey(Position)` -- the STATIC half of the key (the instance and the frame are the submit's half,
+///     see `CombineKey`);
 ///   * `Type()` -- an opaque token that pairs a recorded node with the supply meant for it;
 ///   * `Edges(User, Key, Frame, Instance)` -- the predecessors, derived from whatever the type declared.
 ///
@@ -64,27 +65,30 @@ template <typename T>
 concept CRecordable = requires (void* User, FTaskKey Key, std::uint64_t Frame, const void* Instance,
 	std::uint64_t Sub)
 {
-	{ T::StableKey(Sub) } -> std::same_as<FTaskKey>;
+	{ T::StaticKey(Sub) } -> std::same_as<FTaskKey>;
 	{ T::Type() } -> std::same_as<const void*>;
 	{ T::Edges(User, Key, Frame, Instance) } -> std::same_as<FTaskEdges>;
 };
 
-/// @brief ONE recorded node: its frame-free identity, its TYPE, and the two recipes a submit needs.
+/// @brief ONE recorded node: its STATIC key half, its TYPE, and the two recipes a submit needs.
 ///
 /// Function pointers, not a type: a recording is data (it can be copied, appended and cached), and the type it
 /// names stopped mattering the moment `Record` was called. That is also why nothing here is a `void*` policy --
 /// the pointer is a thunk the compiler generated for one type, not a runtime hook.
+///
+/// Note what is NOT here: the instance and the frame. Those are the submit's half of the key (`CombineKey`),
+/// which is why one recording can be submitted in any frame, on any instance.
 struct FRecord
 {
-	/// @brief The frame-free half of its key (`T::StableKey(Occurrence)`).
-	FTaskKey StableKey = INDEX_NONE;
+	/// @brief The STATIC half of its key (`T::StaticKey(Occurrence)`): the node kind, at its position.
+	FTaskKey StaticKey = INDEX_NONE;
 
 	/// @brief Its TYPE (`T::Type()`): what a submit matches a supply against.
 	const void* Type = nullptr;
 
-	/// @brief How to recompute the stable key for another occurrence (`Append` renumbers, so two recordings
+	/// @brief How to recompute the STATIC half for another position (`Append` renumbers, so two recordings
 	///        merged into one cannot share a key).
-	FTaskKey (*StableKeyOf)(std::uint64_t Sub) = nullptr;
+	FTaskKey (*StaticKeyOf)(std::uint64_t Sub) = nullptr;
 
 	/// @brief How to derive its edges -- `T::Edges`, bound to the layer's user object at submit.
 	FTaskEdges (*Edges)(void* User, FTaskKey Key, std::uint64_t Frame, const void* Instance) = nullptr;
@@ -298,8 +302,8 @@ public:
 			}
 			std::size_t& Occurrence = OccurrenceOf(T::Type());
 			FRecord Node;
-			Node.StableKeyOf = &T::StableKey;
-			Node.StableKey = T::StableKey(Occurrence++);
+			Node.StaticKeyOf = &T::StaticKey;
+			Node.StaticKey = T::StaticKey(Occurrence++);
 			Node.Type = T::Type();
 			Node.Edges = &T::Edges;
 			Records.push_back(std::move(Node));
@@ -420,7 +424,7 @@ private:
 		{
 			// A record that came from another recording keeps its TYPE but gets THIS recording's occurrence:
 			// two appended chunks of one type must not share a key.
-			Node.StableKey = Node.StableKeyOf(OccurrenceOf(Node.Type));
+			Node.StaticKey = Node.StaticKeyOf(OccurrenceOf(Node.Type));
 			++OccurrenceOf(Node.Type);
 		}
 	}

@@ -472,9 +472,7 @@ int RunTaskGraphBackendTest()
 	using Core::ForEachDeclaredAccess;
 	using Core::FTaskDesc;
 	using Core::FTaskGraph;
-	using Core::FTaskKey;
-	using Core::FInstanceId;
-	using Core::FTaskSystem;
+	using Core::FTaskKey;	using Core::FTaskSystem;
 	using Core::FTaskBuffer;
 	using Core::FTaskDispatcher;
 	using Core::FTaskSupplies;
@@ -1227,18 +1225,20 @@ int RunTaskGraphBackendTest()
 			static_assert(CTaskRunnable<ITick, FOwner, int>);
 
 			FOwner Owner;
+			FOwner Other;                                   // a second instance of the SAME owner type
 			int Delta = 16;
 			const std::uint64_t Round = 3;
 
-			// (1) the key names the node: same shape, same instance, same round is the SAME node -- another
-			// round, or another INSTANCE of this owner type, is another one. The instance is a number the
-			// layer chose (`FInstanceId`), never the owner's address: an address drifts with the layout and
-			// means nothing.
-			const FTaskKey Key = FBinding::KeyOf(Round);
-			Check("B18 the reference key separates rounds and instance ids, and never an address",
-				Key == FBinding::KeyOf(Round)
-					&& Key != FBinding::KeyOf(Round + 1)
-					&& Key != FBinding::KeyOf(Round, FInstanceId{ 1 }));
+			// (1) the key names the node from two sources: the STATIC half (node kind + position, what a recording
+			// keeps) and the DYNAMIC ones (the object it runs on, and the frame). Another frame, another object, or
+			// another position is another node -- and the same object in the same frame always recomputes to the
+			// same key, which is what lets another layer name this node in an edge.
+			const FTaskKey Key = FBinding::KeyOf(&Owner, Round);
+			Check("B18 the reference key separates frames, instances and positions",
+				Key == FBinding::KeyOf(&Owner, Round)
+					&& Key != FBinding::KeyOf(&Owner, Round + 1)
+					&& Key != FBinding::KeyOf(&Other, Round)
+					&& Key != FBinding::KeyOf(&Owner, Round, 1));
 
 			// (2) the edges come from the SHAPE's own declaration (two shapes of one task may touch different
 			// memory, so the shape -- not the task -- is what the ledger eats).
@@ -1283,8 +1283,8 @@ int RunTaskGraphBackendTest()
 			Round.Begin();
 			Round.Record<FBinding>();                                // one node
 			Round.Record<FBinding>();                                // a second of the same type (own key)
-			const FTaskKey FirstStable = FBinding::StableKeyOf({}, 0);
-			const FTaskKey SecondStable = FBinding::StableKeyOf({}, 1);
+			const FTaskKey FirstStable = FBinding::StaticKey(0);
+			const FTaskKey SecondStable = FBinding::StaticKey(1);
 			Round.WaitFor(LayerEdge);                                // recorded AFTER the nodes: still round-wide
 			Round.WaitBefore(Gate);                                  // never submitted: skipped, not waited for
 			Check("B19 recording is pure: nothing ran, and the ledger was not touched",
@@ -1403,13 +1403,13 @@ int RunTaskGraphBackendTest()
 
 			RoundA.Begin();
 			RoundA.Record<FBinding>();
-			const FTaskKey KeyInA = FBinding::StableKeyOf();
+			const FTaskKey KeyInA = FBinding::StaticKey();
 			(void)RoundA.End();
 			(void)ClockA.Submit(RoundA, TTaskArgs<FBinding>{ Owner, Delta });
 
 			RoundB.Begin();
 			RoundB.Record<FBinding>();
-			const FTaskKey KeyInB = FBinding::StableKeyOf();
+			const FTaskKey KeyInB = FBinding::StaticKey();
 			(void)RoundB.End();
 			(void)ClockB.Submit(RoundB, TTaskArgs<FBinding>{ Owner, Delta });   // same shape/owner/frame ⇒ SAME key
 			Graph.Wait();

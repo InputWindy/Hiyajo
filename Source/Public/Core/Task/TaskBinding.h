@@ -94,24 +94,6 @@ concept CTaskRunnable = requires(TOwner& Owner, TArgs&... Args)
 	TTaskType::Run(Owner, Args...);
 };
 
-/// @brief A layer's OWN identity for one owner INSTANCE -- and the only thing that tells two instances of one
-///        owner type apart in a key.
-///
-/// It is the caller's number, deliberately: an instance's ADDRESS would be stable within a run but means
-/// nothing (it drifts with the layout, and a moved owner changes it), while a number the layer chose can be
-/// derived from something it already has -- a frame's name (resolve it to a store row's address and use that:
-/// process-unique and equal in every module, see `DeclarationToken`), a collector's slot index, or a counter.
-///
-/// The default is ZERO, i.e. "this owner type runs once here" -- the ordinary case, and the one that needs no
-/// identity at all. A layer that runs two instances of one type in one graph must pass distinct ones for
-/// them, or the two nodes get one key and the graph reports the collision (which is fatal by construction,
-/// see the key contract) rather than quietly sharing a slot.
-struct FInstanceId
-{
-	/// @brief The caller's number. Zero means "the only instance of this owner type".
-	std::uint64_t Value = 0;
-};
-
 /// @brief The metadata axis a registered binding's row is filed under (diagnostics: what a dump lists).
 inline constexpr std::string_view KTaskBindingRow = "TaskBinding";
 
@@ -270,7 +252,7 @@ public:
 
 	/// @brief The TYPE token: the metadata row of this `(owner, task, shape)` -- what a template record names.
 	///
-	/// It is the first term of `StableKeyOf` too, so "which type" and "which key" cannot drift apart; and it is a
+	/// It is the first term of `StaticKey` too, so "which type" and "which key" cannot drift apart; and it is a
 	/// process-unique row address, so a recording made in one module names the same type in another.
 	/// @return The token (never dereferenced, only compared).
 	[[nodiscard]] static const void* TypeToken() noexcept
@@ -278,49 +260,43 @@ public:
 		return ::Maho::TypeToken<TTaskBinding<TOwner, TTaskType, TShape, TAccesses>>();
 	}
 
-	/// @brief The STABLE half of a node's key: everything that does NOT change from frame to frame.
+	/// @brief The STATIC half of a node's key: which node KIND, at which POSITION in the recording.
 	///
-	/// This is what a RECORDING keeps. The frame is folded in at SUBMIT (see `KeyOf`), which is what makes a
-	/// recording reusable across frames at all: the same recorded frame submitted in one frame and in the next
-	/// names two different nodes with one recording.
+	/// This is the whole of what a RECORDING stores, and it is both frame-free and INSTANCE-free -- which is
+	/// exactly what makes a recording reusable: the same recorded frame can be submitted in any frame, on any
+	/// instances. The other two terms (the instance and the frame) belong to the submit, and `CombineKey` is
+	/// what puts the three together.
 	///
 	/// Its first term is the BINDING's own token -- the row of `(owner, task, shape)` -- so the owner TYPE is
 	/// inside it already (one task serves any number of owners, and two of them are two node types), and a
 	/// binding nobody declared has no token at all: it cannot even be named.
-	/// @param Id The instance identity (default: the only instance of this owner type).
-	/// @param Sub A discriminator for a second node of the same shape, instance and frame.
-	/// @return The stable half.
-	[[nodiscard]] static FTaskKey StableKeyOf(FInstanceId Id = {}, std::uint64_t Sub = 0) noexcept
+	/// @param Sub The POSITION: which node of this kind the recording means (its occurrence, in recorded order).
+	/// @return The static half.
+	[[nodiscard]] static FTaskKey StaticKey(std::uint64_t Sub = 0) noexcept
 	{
 		FTaskKey Key = 0xcbf29ce484222325ull;
 		Mix(Key, reinterpret_cast<std::uintptr_t>(TypeToken()));
-		Mix(Key, Id.Value);
 		Mix(Key, Sub);
 		return Key;
 	}
 
-	/// @brief The REFERENCE key policy: one key per (shape, owner TYPE, instance, frame, sub) -- the stable half
-	///        above with the frame folded in.
+	/// @brief The reference KEY policy, for a caller driving a node BY HAND: the static half, the instance it
+	///        runs on, and the frame -- composed exactly as a submit composes them (`CombineKey`).
 	///
-	/// Every term of it is a value the LAYER can recompute, and none of them is an object's address:
+	/// It has to be this composition and no other: a cross-frame edge is written by NAMING a node's key, and the
+	/// layer writing it may be another layer or another module. Every term is therefore one the layer can
+	/// recompute -- and the instance is the OBJECT, so "recompute" means "hold the object", not "look up a
+	/// number that was handed in somewhere".
 	///
-	///   * the SHAPE's token, not its name (see `DeclarationToken`): it implies BOTH the task and the signature;
-	///   * the owner TYPE's token (see `TypeToken`), because ONE task serves ANY number of owner types: two
-	///     types running the same shape in one frame are two nodes, and without this term they would be handed
-	///     the same key -- which the graph refuses as fatal. It is the RTTI-free stand-in for `typeid`;
-	///   * the INSTANCE identity, which the caller supplies (see `FInstanceId`);
-	///   * the FRAME, because the key contract calls for an absolute frame (never a slot).
-	///
-	/// A caller replacing this policy should keep the property all of them have: the value must be recomputable
-	/// by whoever names the node later (a cross-frame edge is declared by naming a key).
+	/// A caller replacing this policy should keep that property (recomputable by whoever names the node later).
+	/// @param Instance The object the node runs on.
 	/// @param Frame The caller's absolute frame number.
-	/// @param Id The instance identity (default: the only instance of this owner type).
-	/// @param Sub A discriminator for a second node of the same shape, instance and frame.
+	/// @param Sub The POSITION (which node of this kind; a hand-driven node is usually the only one).
 	/// @return The key.
-	[[nodiscard]] static FTaskKey KeyOf(std::uint64_t Frame, FInstanceId Id = {},
+	[[nodiscard]] static FTaskKey KeyOf(const void* Instance, std::uint64_t Frame,
 		std::uint64_t Sub = 0) noexcept
 	{
-		return FrameKey(StableKeyOf(Id, Sub), Frame);
+		return CombineKey(StaticKey(Sub), Instance, Frame);
 	}
 
 	/// @brief Derives this node kind's predecessors from ITS OWN declaration (the binding's, not the shape's:
@@ -381,21 +357,16 @@ public:
 
 	// ── the protocol face (`CRecordable`, see `Core/Task/TaskBuffer.h`) ──────────────────────────────────
 	//
-	// Three statics, and they are the ONLY thing the recording protocol ever reaches: the buffer stores them as
+	// Three names, and they are the ONLY thing the recording protocol ever reaches: the buffer stores two of them as
 	// thunks and hands the user object back here. The `void*` is not a gap in the typing -- it is the seam: the
 	// recorder cannot name a ledger, so the layer that CAN casts it back, in one place, here.
+	//
+	// `StaticKey` is the same function the hand-driven `KeyOf` builds on, so the recording's half of a key and a
+	// caller's half can never be two different things.
 
 	/// @brief The TYPE token, as the protocol names it (`CRecordable::Type`).
 	/// @return The token (never dereferenced, only compared).
 	[[nodiscard]] static const void* Type() noexcept { return TypeToken(); }
-
-	/// @brief The stable key of one recorded OCCURRENCE, as the protocol names it (`CRecordable::StableKey`).
-	///
-	/// No instance identity: a recording is frame-free AND instance-free (the instance arrives with the supply
-	/// at submit), so two recorded nodes of one type are told apart by their occurrence alone.
-	/// @param Sub The occurrence within the recording.
-	/// @return The stable half.
-	[[nodiscard]] static FTaskKey StableKey(std::uint64_t Sub) noexcept { return StableKeyOf({}, Sub); }
 
 	/// @brief The edges, as the recording's thunk (`CRecordable::Edges`).
 	///

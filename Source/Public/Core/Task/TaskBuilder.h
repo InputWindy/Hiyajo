@@ -105,17 +105,33 @@ inline void MixKey(FTaskKey& Key, std::uint64_t Value) noexcept
 	}
 }
 
-/// @brief Folds the FRAME into a STABLE key -- the one operation that turns "which node in this recording"
-///        into "which node in this frame".
+/// @brief Combines the TWO sources of a node's key -- the recording's STATIC half and the submit's DYNAMIC ones
+///        -- into the key a node is named by.
 ///
-/// It is the same mixer `MixKey` uses, so a recorded node and a freshly computed key agree bit for bit (a
-/// cross-frame edge is written by computing a key, so that agreement is what makes the edge possible).
-/// @param StableKey The stable half (everything that does not change from frame to frame).
-/// @param Frame The caller's absolute frame number.
-/// @return The full key.
-[[nodiscard]] inline FTaskKey FrameKey(FTaskKey StableKey, std::uint64_t Frame) noexcept
+/// The two sources are split by what knows them:
+///
+///   * **static** (`StaticKey`): which node KIND, at which POSITION in the recording. Frame-free and
+///     instance-free, so a recording computes it once and reuses it for every frame and every supply.
+///   * **dynamic** (`Instance`, `Frame`): which OBJECT it runs on, and which frame it belongs to. Neither
+///     exists at record time -- the instance arrives with the supply, the frame with the clock.
+///
+/// The arithmetic lives HERE, once, and not in each binding: a key must be recomputable by whoever writes an
+/// edge to it (possibly from another layer or module), so one uniform composition is what keeps "name a node"
+/// possible at all. A type that composed its own would make other layers unable to name its nodes.
+///
+/// The INSTANCE is an ADDRESS, and that is the deliberate half of this: it is the one identity that needs no
+/// bookkeeping (no number to hand in, no way to forget one), and it separates two nodes of one type running on
+/// two objects in one frame by construction. The price is written down where it must be: an owner's identity
+/// IS its address, so an object must not be RELOCATED while it has nodes in flight (being destroyed already
+/// may not happen), and a key can be recomputed from the object, never from metadata alone.
+/// @param StaticKey The recording's frame-free half (see `TTaskBinding::StaticKey`).
+/// @param Instance The object the node runs on (null for a node with no instance).
+/// @param Frame The frame the node belongs to.
+/// @return The key.
+[[nodiscard]] inline FTaskKey CombineKey(FTaskKey StaticKey, const void* Instance, std::uint64_t Frame) noexcept
 {
-	FTaskKey Key = StableKey;
+	FTaskKey Key = StaticKey;
+	MixKey(Key, reinterpret_cast<std::uintptr_t>(Instance));
 	MixKey(Key, Frame);
 	return Key;
 }
