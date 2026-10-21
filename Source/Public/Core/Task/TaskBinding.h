@@ -66,34 +66,6 @@ namespace Maho
 namespace Core
 {
 
-/// @brief The metadata axis a registered binding's row is filed under (diagnostics: what a dump lists).
-inline constexpr std::string_view KTaskBindingRow = "TaskBinding";
-
-/// @brief Files one binding row `(KTaskBindingRow, "Owner|Task|Signature", "")`. Called by the macro below;
-///        the row is what a dump or an audit reads, never what a lookup goes through (the compiler is the table).
-/// @param Row The row's key.
-/// @return True (so it can initialize a namespace-scope `const bool`).
-[[nodiscard]] inline bool RegisterTaskBindingRow(std::string_view Row)
-{
-	GetMetaData().Register(KTaskBindingRow, Row, "");
-	return true;
-}
-
-/// @brief The BINDING a `(Owner, Method, Signature)` names -- i.e. "the `<Signature>` version of `<Method>`, on
-///        `<Owner>`" -- as a TYPE. This is what a call site "looks up": the compiler resolves it, so a wrong
-///        owner, a task that was never declared, or a signature that task never declared is a compile error.
-///
-/// The signature is written as the method's PARAMETER LIST, in parentheses, like every other signature in
-/// this folder (a comma inside a macro argument would split it): `MAHO_TASK_BINDING(FOwner, Tick, (int&))`.
-/// The function type is completed here (`void(int&)`), which is what the shape is keyed by.
-/// @param Owner The owner type.
-/// @param Method The method, whose task name is derived exactly as `MAHO_BEGIN_DECLARE_TASK` derives it
-///        (`Tick` -> `ITick`).
-/// @param Signature The shape's parameter list, in parentheses.
-#define MAHO_TASK_BINDING(Owner, Method, Signature)                                                      \
-	::Maho::Core::TTaskBinding<Owner, MAHO_TASK_NAME(Method),                                            \
-		typename MAHO_TASK_NAME(Method)::template FMethod<void (MAHO_TASK_UNPAREN(Signature))>>
-
 /// @brief Declares ONE node kind: "the `<Signature>` version of `<Method>`, on `<Owner>`, touches THIS" --
 ///        checked where it is written, filed as one metadata row, and giving the linker nothing to look up.
 ///
@@ -116,7 +88,7 @@ inline constexpr std::string_view KTaskBindingRow = "TaskBinding";
 ///
 /// The fragments cannot be split across several calls: the declaration IS one type list, and a list cannot be
 /// grown by separate macro invocations.
-/// @param Name The node type's name (what a recorder names; see `MAHO_TASK_BINDING` for the type-level form).
+/// @param Name The node type's name (what a recorder names and what `Record<T>` takes).
 /// @param Owner The owner type: a namespace-scope type that must INHERIT the task (a task is an interface, and a
 ///        binding is an implementation of it).
 /// @param Method The method (its task is derived: `Tick` -> `ITick`).
@@ -128,9 +100,6 @@ inline constexpr std::string_view KTaskBindingRow = "TaskBinding";
 	{                                                                                                    \
 		/** @brief The memory (composed by the compiler). */                                             \
 		using List = ::Maho::TCatch<__VA_ARGS__>::Type;                                                  \
-                                                                                                         \
-		/** @brief Whether a declaration was written (the ledger refuses a binding without one). */       \
-		static constexpr bool bDeclared = true;                                                          \
                                                                                                          \
 		/** @brief The readable name (`owner|method|signature`): rows and dumps are keyed by it. */       \
 		inline static const std::string_view TagName = #Owner "|" #Method "|" #Signature;                \
@@ -147,22 +116,6 @@ inline constexpr std::string_view KTaskBindingRow = "TaskBinding";
 		typename MAHO_TASK_NAME(Method)::template FMethod<void (MAHO_TASK_UNPAREN(Signature))>,           \
 		Name##Accesses>
 
-/// @brief The access declaration a binding type carries, when nobody declared one.
-///
-/// Deliberately inert: an empty list, and `bDeclared` false. A binding that never DERIVES (it only names a key
-/// or builds a node) is still usable; anything that needs the memory accesses says so at the place that needs
-/// it (`TTaskBinding::Edges`), which is where the diagnostic belongs.
-struct FNoBindingAccesses
-{
-	/// @brief No accesses.
-	using List = ::Maho::TTypeList<>;
-
-	/// @brief Whether a declaration was written (no).
-	static constexpr bool bDeclared = false;
-
-	/// @brief What a dump prints for it.
-	inline static const std::string_view TagName = "<undeclared binding>";
-};
 
 /// @brief The binding: ONE node kind -- a task, ONE of its shapes, and the OWNER TYPE that runs it.
 ///
@@ -173,24 +126,25 @@ struct FNoBindingAccesses
 /// task's interface declares is never consulted to find WHICH node runs, only (at most) to reach the body of
 /// the shape the owner already committed to by inheriting.
 ///
-/// It is a NAME, not an object: no state, nothing performed, never constructed. Write it as an alias (or with
-/// `MAHO_TASK_BINDING`), and let `MAHO_DECLARE_TASK_BINDING` supply its access declaration.
+/// It is a NAME, not an object: no state, nothing performed, never constructed. Write it with
+/// `MAHO_DECLARE_TASK_BINDING`, which is also what supplies its access declaration -- a node kind WITHOUT one
+/// does not exist (a node that touches no memory declares `MAHO_ACCESS_NONE`, i.e. an empty list).
 ///
 /// ## Its two faces
 ///
-///   * **the claim** -- `List` / `TagName` / `bDeclared` (what the ledger derives from, what a dump prints), and
+///   * **the claim** -- `List` / `TagName` (what the ledger derives from, what a dump prints), and
 ///     `Node`, which also installs the Debug verdict;
-///   * **the protocol** -- `Type` / `StableKey` / `Edges`, the three statics `CRecordable` requires. They are
+///   * **the protocol** -- `Type` / `StaticKey` / `Edges`, the three statics `CRecordable` requires. They are
 ///     what makes `FTaskBuffer::Record<TBinding>()` a pure forwarding: the recorder never learns what a
 ///     declaration is, and the declaration never learns what a recording is.
 /// @tparam TOwner The owner type whose method the shape is called on.
 /// @tparam TTaskType The task declaration.
 /// @tparam TShape One of that task's declared shapes.
 /// @tparam TAccesses The ACCESS DECLARATION this binding carries (what `MAHO_DECLARE_TASK_BINDING` defines next
-///         to the implementation: `List`, `bDeclared`, `TagName`, `bFiled`). It is a template PARAMETER rather
-///         than a specialization looked up from here, because that is what lets the declaration live in the
-///         owner's own namespace -- an explicit specialization of a `Maho::Core` template may not (MSVC C2888).
-template <typename TOwner, typename TTaskType, typename TShape, typename TAccesses = FNoBindingAccesses>
+///         to the implementation: `List`, `TagName`, `bFiled`). It is a template PARAMETER rather than a
+///         specialization looked up from here, because that is what lets the declaration live in the owner's
+///         own namespace -- an explicit specialization of a `Maho::Core` template may not (MSVC C2888).
+template <typename TOwner, typename TTaskType, typename TShape, typename TAccesses>
 	requires (CTask<TTaskType> && CTaskShape<TTaskType, TShape> && std::is_base_of_v<TTaskType, TOwner>
 		&& CAccessDeclaration<TAccesses>)
 class TTaskBinding
@@ -205,7 +159,7 @@ public:
 	/// @brief The shape it runs (a node kind's signature).
 	using FShape = TShape;
 
-	/// @brief The ACCESS DECLARATION it carries (`List` / `TagName` / `bDeclared`) -- what a dump reads.
+	/// @brief The ACCESS DECLARATION it carries (`List` / `TagName`) -- what a dump reads.
 	using FAccesses = TAccesses;
 
 	/// @brief Its access LIST, exposed so a binding can be INCLUDED like a declaration:
@@ -214,9 +168,6 @@ public:
 
 	/// @brief The declaration's readable name (see `FAccesses`).
 	inline static const std::string_view TagName = TAccesses::TagName;
-
-	/// @brief Whether the accesses were actually declared (see `FNoBindingAccesses`).
-	static constexpr bool bDeclared = TAccesses::bDeclared;
 
 	/// @brief Folds one more value into a key (see `MixKey`; kept here so a policy reads as one expression).
 	/// @param Key The key being built (updated in place).
@@ -285,9 +236,6 @@ public:
 	[[nodiscard]] static FTaskEdges Derive(FMemoryAccessLedger& Ledger, FTaskKey Key,
 		std::uint64_t Frame, const void* Instance)
 	{
-		static_assert(TAccesses::bDeclared,
-			"MAHO_DECLARE_TASK_BINDING: this binding has no access declaration -- write it next to the "
-			"implementation it describes (it is what the ledger derives the edges from)");
 		return Ledger.Record<TAccesses>(Key, Frame, Instance);
 	}
 

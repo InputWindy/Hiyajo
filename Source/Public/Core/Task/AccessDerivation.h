@@ -197,7 +197,9 @@ private:
 	/// @param Key The item's key.
 	/// @param Frame The frame it belongs to.
 	/// @param Access The one access to apply.
-	/// @param bHandover Whether the region is a hand-off channel (a READ then derives no writer edge).
+	/// @note A read is ordered after the region's current WRITER (and an earlier read exempts it); a write after
+	///       everything. There is no hand-off or lifetime mode here yet: the declaration layer speaks only
+	///       read/write (`Core/Task/Access.h`), and `Exempt` is the per-pair escape hatch.
 	void ApplyAccess(FTaskEdges& OutResult, FTaskKey Key, std::uint64_t Frame,
 		const FMemoryAccess& Access);
 

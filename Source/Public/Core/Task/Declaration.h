@@ -78,14 +78,14 @@ concept CTaskRunnable = requires(TOwner& Owner, TArgs&... Args)
 /// @brief Whether a type is the ACCESS DECLARATION a node kind carries: a type list of `(region, mode)` pairs,
 ///        plus the readable name a dump and the honesty check print.
 ///
-/// What `MAHO_DECLARE_TASK_BINDING` emits as `<Name>Accesses`, and what `FNoBindingAccesses` stands in for when
-/// nobody declared one (`bDeclared` false). It is a SHAPE, so the ledger, the binding and the verdict can all
-/// name it without agreeing on how it is written.
+/// What `MAHO_DECLARE_TASK_BINDING` emits as `<Name>Accesses`. There is no "undeclared" variant: a node kind
+/// always carries one (an empty list is `MAHO_ACCESS_NONE`, which is how a node that touches no memory says
+/// so). It is a SHAPE, so the ledger, the binding and the verdict can all name it without agreeing on how it
+/// is written.
 template <typename T>
 concept CAccessDeclaration = requires
 {
 	typename T::List;
-	{ T::bDeclared } -> std::convertible_to<bool>;
 	{ T::TagName } -> std::convertible_to<std::string_view>;
 };
 
@@ -163,11 +163,12 @@ struct TBuildsNode<TBinding, void(TArgs...)> : std::bool_constant<requires (type
 ///     to hand over objects and contexts, and to rebuild the call (`Node`).
 ///
 /// `TTaskBinding` (and so `MAHO_DECLARE_TASK_BINDING`) is ONE implementation. A second one -- a hand-written node
-/// kind, a test double, an execution layer with no access declaration -- is a first-class citizen as long as it
-/// satisfies this. Everything that consumes a node kind is constrained by THIS and not by the class.
+/// kind, or a test double -- is a first-class citizen as long as it satisfies this. Everything that consumes a
+/// node kind is constrained by THIS and not by the class.
 ///
-/// It says nothing about the ACCESS DECLARATION (`List` / `TagName` / `bDeclared`): nothing outside `Node` reads
-/// it, so requiring it would be a rule nobody enforces.
+/// A node kind ALWAYS carries an access declaration in this layer: `TTaskBinding` takes it as a template
+/// parameter and is constrained by `CAccessDeclaration`, so "declared vs undeclared" is not a state that can be
+/// written -- a node that touches no memory says so with `MAHO_ACCESS_NONE` (an empty list).
 /// @tparam T The candidate.
 template <typename T>
 concept CBinding = CRecordable<T> && requires
