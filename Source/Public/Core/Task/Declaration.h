@@ -10,8 +10,8 @@
 ///   |---|---|
 ///   | a task interface (`MAHO_BEGIN_DECLARE_TASK`, one pure virtual per shape) | `Core/Task/TaskDeclaration.h` |
 ///   | a region / a property / an access fragment (`MAHO_PROPERTY`, `MAHO_MEMORY_ACCESS_*`) | `Core/Task/Region.h` |
-///   | a node kind (`MAHO_DECLARE_FUNCTION_BINDING`, any callable) | `Core/Task/TaskBinding.h` |
-///   | a supply (`TTaskBatch`) | `Core/Task/TaskBinding.h` |
+///   | a node kind (`MAHO_DECLARE_FUNCTION_BINDING`, any callable) | `Core/Task/Binding.h` |
+///   | a supply (`TTaskBatch`) | `Core/Task/Binding.h` |
 ///   | what a declared task is MADE OF (`TTaskSignature`, `RunTask`) | `Core/Task/Task.h` |
 ///
 /// The rule that keeps this file honest: **delete every macro and every class body in the folder; what still

@@ -1,6 +1,6 @@
 /// @file
-/// @brief The DECLARATION layer: a STATIC access declaration anchored to one CALLABLE, plus the supplies that
-///        bind a node kind to real instances.
+/// @brief The DECLARATION layer, and the BASE CAPABILITY everything above it stands on: a STATIC access
+///        declaration anchored to one CALLABLE, plus the supplies that bind a node kind to real instances.
 ///
 /// This is the top of the layers -- recording (`Core/Task/TaskBuffer.h`, what a node IS) and submitting
 /// (`Core/Task/TaskDispatch.h`, the frame and the edges) are below it, neither knowing memory exists. What is
@@ -12,7 +12,7 @@
 ///   * **the verdict** -- a Debug-only observation of what the closure actually touched, compared with the claim
 ///     (`FAccessObservation`, installed in the closure `Node` builds). Diagnostics, never scheduling.
 ///
-/// ## One syntax, three kinds of "function"
+/// ## The one declaration syntax (settled)
 ///
 /// A free function, a member function and a task shape are the SAME thing here: a static declaration anchored to
 /// a callee. The pointer supplies two more facts (its class is the OWNER, its parameters are the CONTEXTS), and
@@ -23,9 +23,9 @@
 ///         MAHO_MEMORY_ACCESS_WRITE(FLight::Position),
 ///         MAHO_MEMORY_ACCESS_READ(FLight::Velocity));
 ///
-/// A binding is a NAME, not an object: it holds no state, performs nothing, and is never constructed. It is the
-/// closest thing here to a Vulkan pipeline + descriptor layout: which code runs, which contexts it is handed,
-/// and how such a node is named.
+/// Everything else in this folder consumes that pair and adds one thing each: a recording names it
+/// (`Record<T>`), a supply instances it (`TTaskBatch<T>`), a dispatcher frames it, a ledger derives from it.
+/// Nothing above it may invent an edge of its own -- which is what makes this the base rather than a helper.
 ///
 /// The three steps, when a layer drives a node by hand:
 ///

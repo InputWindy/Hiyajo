@@ -10,7 +10,7 @@
 #include <Core/Task/TaskBuilder.h>
 #include <Core/Task/TaskBuffer.h>
 #include <Core/Task/TaskDispatch.h>
-#include <Core/Task/TaskBinding.h>
+#include <Core/Task/Binding.h>
 #include <DemoLayer.h>           // the APPLICATION layer this file drives (task + class + binding, no tests)
 #include <Core/Task/TaskGraph.h>
 #include <Core/Task/ThreadPool.h>

@@ -3,7 +3,7 @@
 ///        around it, both generic in the layer's own USER object.
 ///
 /// This is the layer above the recording (`Core/Task/TaskBuffer.h`) and below a declaration
-/// (`Core/Task/TaskBinding.h`). It knows a graph, a frame and supplies -- and it knows that SOME object derives
+/// (`Core/Task/Binding.h`). It knows a graph, a frame and supplies -- and it knows that SOME object derives
 /// each node's edges -- but it never looks inside that object: `TUser` is handed back to the type that asked for
 /// it as `void*`.
 #pragma once

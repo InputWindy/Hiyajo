@@ -18,7 +18,7 @@
 /// an occurrence, the TYPE token a supply is matched against, and a thunk that derives the node's edges given
 /// the layer's own USER object. That `void* User` is the seam -- the protocol carries it, never looks inside
 /// it, and the declaration layer is what knows it is a ledger. Everything above this line (what a claim is,
-/// how a claim is observed, what a claim is worth) lives in `Core/Task/TaskBinding.h`.
+/// how a claim is observed, what a claim is worth) lives in `Core/Task/Binding.h`.
 #pragma once
 
 

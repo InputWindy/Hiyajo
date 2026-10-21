@@ -30,7 +30,7 @@
 ///   * **not a lifetime**: creating and destroying belongs to whoever owns the objects (see
 ///     `Core/Task/AccessDerivation.h` -- a ledger orders, it never judges).
 ///   * **not an ordering policy**: what a shape touches is declared by its BINDING
-///     (`MAHO_DECLARE_FUNCTION_BINDING` in `Core/Task/TaskBinding.h`) -- two owners implementing one signature may
+///     (`MAHO_DECLARE_FUNCTION_BINDING` in `Core/Task/Binding.h`) -- two owners implementing one signature may
 ///     touch completely different memory.
 ///   * **not stateful in itself**: a task carries no instance state. The CONTEXTS are what a run is given and
 ///     the OWNER is what implements them.

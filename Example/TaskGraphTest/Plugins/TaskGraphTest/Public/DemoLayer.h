@@ -11,14 +11,14 @@
 ///      describes
 ///
 /// What is NOT here, on purpose: no key, no edge, no thread, no frame number, no buffer, no submit. Those belong
-/// to the layer's frame (`Core/Task/TaskBinding.h`), and they are the same for every task of every layer.
+/// to the layer's frame (`Core/Task/Binding.h`), and they are the same for every task of every layer.
 #pragma once
 
 
 #include <Core/Task/AccessDerivation.h>
 #include <Core/Task/Task.h>
 #include <Core/Task/TaskDeclaration.h>
-#include <Core/Task/TaskBinding.h>
+#include <Core/Task/Binding.h>
 
 namespace Maho
 {
