@@ -6,6 +6,7 @@
 #include <Core/Task/Access.h>
 #include <Core/Task/AccessDerivation.h>
 #include <Core/Task/Task.h>
+#include <Core/Task/TaskDeclaration.h>
 #include <Core/Task/TaskBuilder.h>
 #include <Core/Task/TaskBuffer.h>
 #include <Core/Task/TaskDispatch.h>

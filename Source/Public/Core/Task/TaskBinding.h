@@ -50,6 +50,7 @@
 #include <Core/Task/Declaration.h>
 #include <Core/Task/Region.h>
 #include <Core/Task/Task.h>
+#include <Core/Task/TaskDeclaration.h>
 #include <Core/Task/TaskDispatch.h>
 
 #include <concepts>

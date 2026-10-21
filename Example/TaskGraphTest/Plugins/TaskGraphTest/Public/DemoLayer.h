@@ -17,6 +17,7 @@
 
 #include <Core/Task/AccessDerivation.h>
 #include <Core/Task/Task.h>
+#include <Core/Task/TaskDeclaration.h>
 #include <Core/Task/TaskBinding.h>
 
 namespace Maho
