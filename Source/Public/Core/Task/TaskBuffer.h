@@ -23,6 +23,7 @@
 
 
 #include <Core/Fatal.h>
+#include <Core/Task/Declaration.h>
 #include <Core/Task/TaskBuilder.h>
 
 #include <array>
@@ -48,27 +49,6 @@ namespace Core
 /// A recording that is CACHED per slot captures one slot's supplies and must say so (`FTaskBuffer::RecordedFor`),
 /// which is what lets `TTaskSystem::Submit` catch "submitted one frame early".
 inline constexpr std::uint64_t kAnySlot = ~static_cast<std::uint64_t>(0);
-
-/// @brief What a RECORDABLE type promises a recording -- the ONE hole the declaration layer fills.
-///
-/// A recording stores three things per node, and all three come from the type it names:
-///
-///   * `StaticKey(Position)` -- the STATIC half of the key (the instance and the frame are the submit's half,
-///     see `CombineKey`);
-///   * `Type()` -- an opaque token that pairs a recorded node with the supply meant for it;
-///   * `Edges(User, Key, Frame, Instance)` -- the predecessors, derived from whatever the type declared.
-///
-/// The `User` is the layer's own object, carried as `void*` and never inspected here: the protocol's job is to
-/// hand it back to the same type that asked for it.
-/// @tparam T The candidate (a binding, in the declaration layer).
-template <typename T>
-concept CRecordable = requires (void* User, FTaskKey Key, std::uint64_t Frame, const void* Instance,
-	std::uint64_t Sub)
-{
-	{ T::StaticKey(Sub) } -> std::same_as<FTaskKey>;
-	{ T::Type() } -> std::same_as<const void*>;
-	{ T::Edges(User, Key, Frame, Instance) } -> std::same_as<FTaskEdges>;
-};
 
 /// @brief ONE recorded node: its STATIC key half, its TYPE, and the two recipes a submit needs.
 ///
@@ -108,22 +88,6 @@ struct FTaskSupply
 
 	/// @brief Builds the n-th node it describes (and reports the instance it runs on).
 	FTaskDesc (*Apply)(const void* Args, std::size_t Occurrence, const void*& Instance) = nullptr;
-};
-
-/// @brief What a SUPPLY ENTRY promises: a type, a capacity, and a way to build one node of it.
-///
-/// Duck-typed on purpose, and it is the other half of the seam: `TTaskBatch` (the declaration layer) is what
-/// actually satisfies it, and it is the only thing that knows how a node's body is built.
-///
-/// There is ONE matching rule and it needs nothing more than this: a supply serves nodes of ITS type, in
-/// recorded order, until its capacity runs out. A "single node" entry is capacity 1 -- not a second kind.
-/// @tparam T The candidate entry type.
-template <typename T>
-concept CSupplyEntry = requires (const T& Entry, std::size_t Occurrence, const void*& Instance)
-{
-	{ T::Type() } -> std::same_as<const void*>;
-	{ Entry.Capacity() } -> std::convertible_to<std::size_t>;
-	{ Entry.Apply(Occurrence, Instance) } -> std::same_as<FTaskDesc>;
 };
 
 /// @brief Applies an erased supply (the thunk `MakeSupply` fills in).

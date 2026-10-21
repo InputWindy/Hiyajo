@@ -96,7 +96,7 @@
 
 #include <Core/MetaData.h>
 #include <Core/Task/Access.h>
-#include <Core/Task/AccessDerivation.h>
+#include <Core/Task/Declaration.h>
 #include <Core/Task/TaskBuilder.h>
 #include <Core/TypeList.h>
 
@@ -108,17 +108,6 @@ namespace Maho
 {
 namespace Core
 {
-
-/// @brief Whether a type is a task declaration: it names itself, and it names the one method its overloads
-///        are called through.
-///
-/// Both clauses are what make it USABLE: a name alone would be a key, not a unit of work.
-template <typename TTaskType>
-concept CTask = requires
-{
-	{ TTaskType::StaticName() } -> std::convertible_to<std::string_view>;
-	{ TTaskType::MethodName() } -> std::convertible_to<std::string_view>;
-};
 
 /// @brief What one overload's SIGNATURE says about its run: the contexts it is handed, and that it returns
 ///        nothing.

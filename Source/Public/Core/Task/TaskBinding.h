@@ -47,6 +47,8 @@
 
 
 #include <Core/Task/AccessDerivation.h>
+#include <Core/Task/Declaration.h>
+#include <Core/Task/Region.h>
 #include <Core/Task/Task.h>
 #include <Core/Task/TaskDispatch.h>
 
@@ -62,37 +64,6 @@ namespace Maho
 {
 namespace Core
 {
-
-/// @brief Whether `TShape` is one of `TTaskType`'s DECLARED shapes.
-///
-/// A shape's identity is a specialization of the task's own member template (`TTaskType::FMethod<Signature>`),
-/// so this is an exact answer rather than a name comparison: a shape of ANOTHER task is a different type and
-/// does not satisfy it, and so does the primary -- which is why a signature nobody declared is rejected at
-/// compile time (`FMethod<void(char)>` is the primary, and the primary is not a shape).
-/// @tparam TTaskType The task.
-/// @tparam TShape The shape to test.
-template <typename TTaskType, typename TShape>
-concept CTaskShape = requires
-{
-	{ TShape::bShape } -> std::convertible_to<bool>;
-	typename TShape::FSignature;
-	requires std::is_same_v<TShape, typename TTaskType::template FMethod<typename TShape::FSignature>>;
-};
-
-/// @brief Whether a task can be run with exactly these contexts on this owner -- i.e. whether some shape
-///        declared that call. The compile-time face of the interface: what `Run` accepts is what was declared.
-///
-/// The owner is only NAMED here, never used: an unsatisfied shape fails on the constraints alone (the body is
-/// never instantiated), so the test is about the task's declared shapes, not about what the owner happens to
-/// implement.
-/// @tparam TTaskType The task.
-/// @tparam TOwner The owner type.
-/// @tparam TArgs The contexts of the call.
-template <typename TTaskType, typename TOwner, typename... TArgs>
-concept CTaskRunnable = requires(TOwner& Owner, TArgs&... Args)
-{
-	TTaskType::Run(Owner, Args...);
-};
 
 /// @brief The metadata axis a registered binding's row is filed under (diagnostics: what a dump lists).
 inline constexpr std::string_view KTaskBindingRow = "TaskBinding";
@@ -219,7 +190,8 @@ struct FNoBindingAccesses
 ///         than a specialization looked up from here, because that is what lets the declaration live in the
 ///         owner's own namespace -- an explicit specialization of a `Maho::Core` template may not (MSVC C2888).
 template <typename TOwner, typename TTaskType, typename TShape, typename TAccesses = FNoBindingAccesses>
-	requires (CTask<TTaskType> && CTaskShape<TTaskType, TShape> && std::is_base_of_v<TTaskType, TOwner>)
+	requires (CTask<TTaskType> && CTaskShape<TTaskType, TShape> && std::is_base_of_v<TTaskType, TOwner>
+		&& CAccessDeclaration<TAccesses>)
 class TTaskBinding
 {
 public:
@@ -399,54 +371,6 @@ private:
 			::Maho::Core::RegionName<typename TAccesses::FRegion>(), TAccesses::Mode), ...);
 	}
 #endif
-};
-
-/// @brief Whether a type can BUILD one node of a binding: `Node(Key, Owner, Contexts...)` exists for exactly the
-///        contexts the binding's shape takes.
-///
-/// It is what lets `CBinding` stay a single sentence instead of a pile of member checks: the signature is
-/// decomposed here, so the check is the real call the supply will make.
-/// @tparam TBinding The candidate binding.
-/// @tparam TSignature Its shape's signature.
-template <typename TBinding, typename TSignature>
-struct TBuildsNode : std::false_type
-{
-};
-
-/// @brief The one case there is: a shape of N parameters.
-/// @tparam TBinding The candidate binding.
-/// @tparam TArgs The shape's parameters.
-template <typename TBinding, typename... TArgs>
-struct TBuildsNode<TBinding, void(TArgs...)> : std::bool_constant<requires (typename TBinding::FOwner& Owner,
-	TArgs&... Args)
-{
-	{ TBinding::Node(FTaskKey{}, Owner, Args...) } -> std::same_as<FTaskDesc>;
-}>
-{
-};
-
-/// @brief The BINDING PROTOCOL -- what a node kind is, stated once, for whoever wants to name one.
-///
-/// It is deliberately assembled from the two layers it must satisfy rather than listed member by member:
-///
-///   * `CRecordable` -- the recording protocol (`Type` / `StaticKey` / `Edges`, see `TaskBuffer.h`);
-///   * the INSTANCE face -- `FOwner` and the shape (`FShape::FSignature`), which is what a supply needs to know
-///     to hand over objects and contexts, and to rebuild the call (`Node`).
-///
-/// `TTaskBinding` (and so `MAHO_DECLARE_TASK_BINDING`) is ONE implementation. A second one -- a hand-written node
-/// kind, a test double, an execution layer with no access declaration -- is a first-class citizen as long as it
-/// satisfies this. Everything that consumes a node kind is constrained by THIS and not by the class.
-///
-/// It says nothing about the ACCESS DECLARATION (`List` / `TagName` / `bDeclared`): nothing outside `Node` reads
-/// it, so requiring it would be a rule nobody enforces.
-/// @tparam T The candidate.
-template <typename T>
-concept CBinding = CRecordable<T> && requires
-{
-	typename T::FOwner;
-	typename T::FShape;
-	typename T::FShape::FSignature;
-	requires TBuildsNode<T, typename T::FShape::FSignature>::value;
 };
 
 /// @brief The context POINTERS of a shape (`void(float)` -> `std::tuple<float*>`): what a supply carries, so a
