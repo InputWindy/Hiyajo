@@ -380,7 +380,8 @@ private:
 ///         MAHO_FIELD(float, Speed) = 3.0f;   // the storage is a member, so it can be initialized as one
 ///     };
 ///
-///     MAHO_DECLARE_FUNCTION_BINDING(FPhysicsTick, &PhysicsTick,   // the anchor Names the memory below
+///     MAHO_DECLARE_FUNCTION_BINDING(FPhysicsTick, &PhysicsTick,
+///         MAHO_MEMORY_ACCESS_WRITE(FEntity::Drag));          // the field is DECLARABLE by name
 ///
 /// Use it when the state must be ORDERED against other work but does not need a handle: the field is written
 /// directly (`Entity.Drag = 1`), so there is nothing to observe and the Debug honesty check stays silent about
