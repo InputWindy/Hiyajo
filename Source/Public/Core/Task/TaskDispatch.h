@@ -34,7 +34,7 @@ namespace Core
 ///
 ///     // every frame
 ///     const std::uint64_t Frame = Dispatch.Advance(HostFrame);          // the FRAME comes from the host
-///     Dispatch.Submit(Buffer, TTaskArgs<FBinding>{ Owner, Delta });     // ... and is supplied here
+///     Dispatch.Submit(Buffer, TTaskBatch<FBinding>{ Owner, Delta });     // ... and is supplied here
 ///
 /// ## What it adds to the graph
 ///
@@ -171,10 +171,10 @@ public:
 	/// description is COPIED, so the buffer survives and can be submitted again at a later frame -- which is what
 	/// makes a recording cacheable.
 	///
-	/// Supplies are matched in this order: a BATCH of the node's type takes it first (that is what a batch
-	/// declares: "every node of this type is mine"); otherwise the next ALIGNED entry, which has to be for the
-	/// type the node is. Nothing is silently ignored -- too few supplies, a mismatch or an unused aligned entry
-	/// are all reported.
+	/// Supplies are matched by TYPE and by capacity, in one rule: a supply serves nodes of ITS type, in recorded
+	/// order, until its capacity runs out. So the supply list's order is irrelevant, a one-node supply is just
+	/// capacity 1, and nothing is silently ignored -- a node with no supply left, or a supply nothing drew on,
+	/// are both reported.
 	/// @param Buffer The recording to submit (it must be closed and non-empty).
 	/// @param Supplies What the recorded nodes run on, in recorded order.
 	/// @return How many nodes went in (0 when the buffer is empty, or nothing could be supplied).
@@ -196,9 +196,10 @@ public:
 			Graph.Wait(Buffer.Gates);
 		}
 
-		// One cursor per supply: it is what "the next aligned entry" and "how much of this batch is left" are.
+		// One cursor per supply: "how much of it has been used" is the whole matching state. The rule is ONE
+		// rule -- a supply serves nodes of ITS type, in recorded order, until its capacity runs out -- so the
+		// supply list's own order does not matter, and a one-node supply is simply capacity 1.
 		Used.assign(Supplies.size(), 0);
-		std::size_t NextAligned = 0;
 
 		std::size_t Submitted = 0;
 		for (const FRecord& Node : Buffer.Records)
@@ -210,8 +211,7 @@ public:
 			bool bChosen = false;
 			for (std::size_t Index = 0; Index < Supplies.size(); ++Index)
 			{
-				if (Supplies[Index].bBatch && Supplies[Index].Type == Node.Type
-					&& Used[Index] < Supplies[Index].Capacity)
+				if (Supplies[Index].Type == Node.Type && Used[Index] < Supplies[Index].Capacity)
 				{
 					Chosen = Index;
 					bChosen = true;
@@ -220,31 +220,15 @@ public:
 			}
 			if (!bChosen)
 			{
-				// The next supply that is not a batch and not used yet.
-				while (NextAligned < Supplies.size()
-					&& (Supplies[NextAligned].bBatch || Used[NextAligned] > 0))
-				{
-					++NextAligned;
-				}
-				if (NextAligned == Supplies.size())
-				{
-					ReportError("TTaskDispatcher::Submit: the recording has more nodes than supplies -- supply "
-						"one entry per recorded node (in order) or a batch for its type");
-					continue;
-				}
-				Chosen = NextAligned++;
-				if (Supplies[Chosen].Type != Node.Type)
-				{
-					ReportError("TTaskDispatcher::Submit: the next supply is for another node type -- supplies "
-						"must follow the recording's order");
-					continue;
-				}
+				ReportError("TTaskDispatcher::Submit: no supply is left for this node type -- every recorded node "
+					"needs an entry (or a batch of its type) with the capacity to serve it");
+				continue;
 			}
 
 			Desc = Supplies[Chosen].Apply(Supplies[Chosen].Args, Used[Chosen]++, Instance);
 			if (!Desc.Body)
 			{
-				ReportError("TTaskDispatcher::Submit: a batch ran out of instances -- it must supply one per "
+				ReportError("TTaskDispatcher::Submit: a supply ran out of instances -- it must cover every "
 					"recorded node of its type");
 				continue;
 			}
@@ -264,14 +248,14 @@ public:
 			++Submitted;
 		}
 
-		// Nothing is silently ignored: an aligned supply that was never used means the recording has fewer
-		// nodes than the caller thought.
+		// Nothing is silently ignored: a supply that was never drawn on means the recording has fewer nodes of
+		// its type than the caller thought.
 		for (std::size_t Index = 0; Index < Supplies.size(); ++Index)
 		{
-			if (!Supplies[Index].bBatch && Used[Index] == 0)
+			if (Used[Index] == 0)
 			{
-				ReportError("TTaskDispatcher::Submit: an aligned supply was not used -- the recording has fewer "
-					"nodes than supplies (a batch takes every node of its type)");
+				ReportError("TTaskDispatcher::Submit: a supply was not used -- the recording has no node of its "
+					"type (a supply serves only its own type)");
 				break;
 			}
 		}
@@ -302,7 +286,7 @@ public:
 
 	/// @brief SUBMITS a recording with the supplies spelled as a pack -- the form application code uses.
 	///
-	///     System.Submit(Buffer, TTaskArgs<FLightSwarm>{ Light, Dt });
+	///     System.Submit(Buffer, TTaskBatch<FLightSwarm>{ Light, Dt });
 	///
 	/// The entries are erased and taken BY REFERENCE for the duration of the call, so a temporary is fine; what
 	/// must outlive the submit is the objects they point at (instances and contexts).
@@ -367,7 +351,7 @@ private:
 ///
 ///     // every frame (on the driver thread)
 ///     System.Advance(Frame);                      // waits Frame-K, advances, broadcasts OnAdvance
-///     System.Submit(Buffer, TTaskArgs<FBinding>{ Owner, Delta });   // injects the frame, submits, tracks
+///     System.Submit(Buffer, TTaskBatch<FBinding>{ Owner, Delta });   // injects the frame, submits, tracks
 ///
 /// ## What it buys over holding the pieces yourself
 ///

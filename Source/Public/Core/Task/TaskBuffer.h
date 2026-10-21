@@ -94,7 +94,7 @@ struct FRecord
 	FTaskEdges (*Edges)(void* User, FTaskKey Key, std::uint64_t Frame, const void* Instance) = nullptr;
 };
 
-/// @brief One supply, erased: what ONE recorded node runs on.
+/// @brief One supply, erased: what a run of recorded nodes of ONE type runs on.
 struct FTaskSupply
 {
 	/// @brief The recorded node TYPE it is meant for (see `CSupplyEntry::Type`).
@@ -103,26 +103,25 @@ struct FTaskSupply
 	/// @brief The entry itself (it must outlive the submit call).
 	const void* Args = nullptr;
 
-	/// @brief Whether it covers MANY nodes of its type (a batch) rather than the next node in recorded order.
-	bool bBatch = false;
-
-	/// @brief How many nodes it can supply.
+	/// @brief How many nodes of that type it can supply.
 	std::size_t Capacity = 1;
 
-	/// @brief Builds the node it describes.
+	/// @brief Builds the n-th node it describes (and reports the instance it runs on).
 	FTaskDesc (*Apply)(const void* Args, std::size_t Occurrence, const void*& Instance) = nullptr;
 };
 
-/// @brief What a SUPPLY ENTRY promises: a type, a shape of matching, and a way to build one node.
+/// @brief What a SUPPLY ENTRY promises: a type, a capacity, and a way to build one node of it.
 ///
-/// Duck-typed on purpose, and it is the other half of the seam: `TTaskArgs` / `TTaskBatch` (the declaration
-/// layer) are what actually satisfy it, and they are the only things that know how a node's body is built.
+/// Duck-typed on purpose, and it is the other half of the seam: `TTaskBatch` (the declaration layer) is what
+/// actually satisfies it, and it is the only thing that knows how a node's body is built.
+///
+/// There is ONE matching rule and it needs nothing more than this: a supply serves nodes of ITS type, in
+/// recorded order, until its capacity runs out. A "single node" entry is capacity 1 -- not a second kind.
 /// @tparam T The candidate entry type.
 template <typename T>
 concept CSupplyEntry = requires (const T& Entry, std::size_t Occurrence, const void*& Instance)
 {
 	{ T::Type() } -> std::same_as<const void*>;
-	{ T::bBatch } -> std::convertible_to<bool>;
 	{ Entry.Capacity() } -> std::convertible_to<std::size_t>;
 	{ Entry.Apply(Occurrence, Instance) } -> std::same_as<FTaskDesc>;
 };
@@ -130,7 +129,7 @@ concept CSupplyEntry = requires (const T& Entry, std::size_t Occurrence, const v
 /// @brief Applies an erased supply (the thunk `MakeSupply` fills in).
 /// @tparam TEntry The supply type.
 /// @param Args The supply (cast back to what it is).
-/// @param Occurrence Which node of its type (ignored by an aligned supply).
+/// @param Occurrence Which node of its type (its index among the nodes this supply serves).
 /// @param Instance Filled with the instance token.
 /// @return The node.
 template <typename TEntry>
@@ -146,14 +145,14 @@ template <typename TEntry>
 template <typename TEntry>
 [[nodiscard]] FTaskSupply MakeSupply(const TEntry& Entry)
 {
-	return FTaskSupply{ TEntry::Type(), &Entry, TEntry::bBatch, Entry.Capacity(), &ApplySupply<TEntry> };
+	return FTaskSupply{ TEntry::Type(), &Entry, Entry.Capacity(), &ApplySupply<TEntry> };
 }
 
 /// @brief A LIST of supplies the CALLER owns -- for a recording whose node count (and whose mix of types) only
 ///        the DATA knows.
 ///
 ///     FTaskSupplies Supplies;
-///     for (int Index = 0; Index < Count; ++Index) { Supplies.Add(TTaskArgs<FBinding>{ Lights[Index], Dt }); }
+///     for (int Index = 0; Index < Count; ++Index) { Supplies.Add(TTaskBatch<FBinding>{ Lights[Index], Dt }); }
 ///     System.Submit(Buffer, Supplies);
 ///
 /// It exists because a supply entry is TYPED and a submit list may not be: the entry is copied into this list
@@ -181,7 +180,7 @@ public:
 	}
 
 	/// @brief Adds one supply BY VALUE (an entry is a pointer plus its context pointers).
-	/// @tparam TEntry The entry type (`TTaskArgs` / `TTaskBatch`).
+	/// @tparam TEntry The entry type (`TTaskBatch`, in the declaration layer).
 	/// @param Entry The entry (the caller's object only has to live for this call).
 	template <CSupplyEntry TEntry>
 	void Add(const TEntry& Entry)
@@ -228,7 +227,7 @@ class TTaskDispatcher;
 ///     Frame.WaitFor(LastFramesKey);              // a shared edge  (a FULL key: a past frame)
 ///     Frame.End();                               // vkEndCommandBuffer
 ///
-///     Dispatch.Submit(Frame, TTaskArgs<FBinding>{ World, Delta });   // vkQueueSubmit
+///     Dispatch.Submit(Frame, TTaskBatch<FBinding>{ World, Delta });   // vkQueueSubmit
 ///
 /// ## Recording is PURE, and that is what the three properties rest on
 ///
@@ -280,11 +279,11 @@ public:
 	///
 	/// A recording is STRUCTURE: which node types run, and in what order. Everything that belongs to a frame --
 	/// the owner instance and the contexts (a delta time, a world, a slot's data) -- is supplied at `Submit`
-	/// (`TTaskArgs` / `TTaskBatch`), so one recording runs on any instances, in any frame, and no instance
+	/// (`TTaskBatch`), so one recording runs on any instances, in any frame, and no instance
 	/// address or context address is ever stored in it.
 	///
-	/// The body of this function is the whole protocol: three statics of `T` and one push. A type that has no
-	/// stable key (or no derivation) does not satisfy `CRecordable`, so it cannot be recorded at all.
+	/// The body of this function is the whole protocol: three names of `T` and one push. A type that has no
+	/// static key half (or no derivation) does not satisfy `CRecordable`, so it cannot be recorded at all.
 	///
 	/// `Count > 1` is the shape a PARALLEL FOR takes (a run of one type, one node per instance; `TTaskBatch`
 	/// supplies them). The nodes of one type are told apart in the key by their OCCURRENCE (the `Sub` term), so

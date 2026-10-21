@@ -466,17 +466,20 @@ namespace
 int RunTaskGraphBackendTest()
 {
 	using Core::FTaskEdges;
+	using Core::CBinding;
+	using Core::CRecordable;
+	using Core::CSupplyEntry;
 	using Core::CTaskRunnable;
 	using Core::CTaskShape;
 	using Core::FMemoryAccessLedger;
 	using Core::ForEachDeclaredAccess;
 	using Core::FTaskDesc;
 	using Core::FTaskGraph;
-	using Core::FTaskKey;	using Core::FTaskSystem;
+	using Core::FTaskKey;
+	using Core::FTaskSystem;
 	using Core::FTaskBuffer;
 	using Core::FTaskDispatcher;
 	using Core::FTaskSupplies;
-	using Core::TTaskArgs;
 	using Core::TTaskBatch;
 	using Core::RunTask;
 	using Core::TTaskBinding;
@@ -1224,6 +1227,12 @@ int RunTaskGraphBackendTest()
 			static_assert(!CTaskShape<ITick, ITick::FMethod<void(char)>>);
 			static_assert(CTaskRunnable<ITick, FOwner, int>);
 
+			// The binding PROTOCOL (`CBinding`), not the class: a node kind is whatever satisfies it, and the
+			// declared binding is one implementation. A supply is constrained by THIS.
+			static_assert(CBinding<FBinding>);
+			static_assert(CBinding<DemoLayer::FLightSwarm>);
+			static_assert(CSupplyEntry<TTaskBatch<FBinding>>);
+
 			FOwner Owner;
 			FOwner Other;                                   // a second instance of the SAME owner type
 			int Delta = 16;
@@ -1297,7 +1306,7 @@ int RunTaskGraphBackendTest()
 			// The supplies come WITH the submit: the recording is structure only, so it holds no instance and
 			// no context (which is what makes it cacheable).
 			Check("B19 submitting puts every recorded node in",
-				Clock.Submit(Round, TTaskArgs<FBinding>{ Owner, Delta }, TTaskArgs<FBinding>{ Owner, Delta }) == 2);
+				Clock.Submit(Round, TTaskBatch<FBinding>{ Owner, Delta }, TTaskBatch<FBinding>{ Owner, Delta }) == 2);
 			Graph.Wait();
 			Check("B19 the submit fed the ledger and the nodes ran",
 				Owner.Ran == 32 && Ledger.Count() > 0);
@@ -1306,7 +1315,7 @@ int RunTaskGraphBackendTest()
 			// frame and the edges are computed at submit (the recording itself is frame-free).
 			(void)Clock.Advance(Frame + 1);
 			Check("B19 the same recording submits again at a new frame",
-				Clock.Submit(Round, TTaskArgs<FBinding>{ Owner, Delta }, TTaskArgs<FBinding>{ Owner, Delta }) == 2
+				Clock.Submit(Round, TTaskBatch<FBinding>{ Owner, Delta }, TTaskBatch<FBinding>{ Owner, Delta }) == 2
 					&& Round.SubmitCount() == 2);
 			Graph.Wait();
 			Check("B19 ... and its nodes ran a second time, under the new frame's keys", Owner.Ran == 64);
@@ -1339,8 +1348,8 @@ int RunTaskGraphBackendTest()
 					Round.Record<FIntTickNode>();
 					Round.Record<FOtherTickNode>();
 					(void)Round.End();
-					(void)Clock.Submit(Round, TTaskArgs<FIntTickNode>{ World, Delta },
-						TTaskArgs<FOtherTickNode>{ Editor, Delta });
+					(void)Clock.Submit(Round, TTaskBatch<FIntTickNode>{ World, Delta },
+						TTaskBatch<FOtherTickNode>{ Editor, Delta });
 				}
 			};
 
@@ -1405,13 +1414,13 @@ int RunTaskGraphBackendTest()
 			RoundA.Record<FBinding>();
 			const FTaskKey KeyInA = FBinding::StaticKey();
 			(void)RoundA.End();
-			(void)ClockA.Submit(RoundA, TTaskArgs<FBinding>{ Owner, Delta });
+			(void)ClockA.Submit(RoundA, TTaskBatch<FBinding>{ Owner, Delta });
 
 			RoundB.Begin();
 			RoundB.Record<FBinding>();
 			const FTaskKey KeyInB = FBinding::StaticKey();
 			(void)RoundB.End();
-			(void)ClockB.Submit(RoundB, TTaskArgs<FBinding>{ Owner, Delta });   // same shape/owner/frame ⇒ SAME key
+			(void)ClockB.Submit(RoundB, TTaskBatch<FBinding>{ Owner, Delta });   // same shape/owner/frame ⇒ SAME key
 			Graph.Wait();
 			OtherGraph.Wait();
 
@@ -1463,8 +1472,8 @@ int RunTaskGraphBackendTest()
 			Primary.Append(std::move(ChunkC));
 			Check("B22 the primary holds every chunk's nodes", Primary.End() == 3);
 			Check("B22 ... and submits them in one call",
-				Clock.Submit(Primary, TTaskArgs<FBinding>{ A, DeltaA }, TTaskArgs<FBinding>{ B, DeltaB },
-					TTaskArgs<FBinding>{ C, DeltaC }) == 3);
+				Clock.Submit(Primary, TTaskBatch<FBinding>{ A, DeltaA }, TTaskBatch<FBinding>{ B, DeltaB },
+					TTaskBatch<FBinding>{ C, DeltaC }) == 3);
 			Graph.Wait();
 			Check("B22 the primary's submit ran all three chunks on their own owners",
 				A.Ran == 1 && B.Ran == 2 && C.Ran == 3);
@@ -1538,9 +1547,9 @@ int RunTaskGraphBackendTest()
 			(void)Buffer.End();
 
 			Check("B25 a submission before Initialize is refused",
-				System.Submit(Buffer, TTaskArgs<FBindingRow>{ Owner, Delta }) == 0 && Owner.Ran == 0);
+				System.Submit(Buffer, TTaskBatch<FBindingRow>{ Owner, Delta }) == 0 && Owner.Ran == 0);
 			Check("B25 a submission with no frame open is refused",
-				System.Initialize() && System.Submit(Buffer, TTaskArgs<FBindingRow>{ Owner, Delta }) == 0
+				System.Initialize() && System.Submit(Buffer, TTaskBatch<FBindingRow>{ Owner, Delta }) == 0
 					&& Owner.Ran == 0);
 
 			const std::uint64_t Opened = System.Advance(5);
@@ -1549,7 +1558,7 @@ int RunTaskGraphBackendTest()
 
 			// ... and with a frame open it goes in, as usual.
 			Check("B25 with a frame open the same buffer submits",
-				System.Submit(Buffer, TTaskArgs<FBindingRow>{ Owner, Delta }) == 1);
+				System.Submit(Buffer, TTaskBatch<FBindingRow>{ Owner, Delta }) == 1);
 			System.Wait();
 			Check("B25 ... and ran", Owner.Ran == Delta);
 		}
@@ -1660,18 +1669,18 @@ int RunTaskGraphBackendTest()
 			CachedForSlot1.Record<FBinding>();
 			(void)CachedForSlot1.End();
 			Check("B23 a recording made for another slot is refused",
-				System.Submit(CachedForSlot1, TTaskArgs<FBinding>{ Owner, Delta }) == 0 && Owner.Ran == 0
+				System.Submit(CachedForSlot1, TTaskBatch<FBinding>{ Owner, Delta }) == 0 && Owner.Ran == 0
 					&& Ledger.Count() == 0);
 
 			// ... and at its own slot it goes in -- twice, two frames apart, which is the cache.
 			(void)System.Advance(3);                    // slot 1
 			Check("B23 the same recording is accepted on its own slot",
-				System.Submit(CachedForSlot1, TTaskArgs<FBinding>{ Owner, Delta }) == 1);
+				System.Submit(CachedForSlot1, TTaskBatch<FBinding>{ Owner, Delta }) == 1);
 			System.Wait();
 			(void)System.Advance(4);                    // slot 0
 			(void)System.Advance(5);                    // slot 1 -- the cached recording again
 			Check("B23 the cached recording is submitted again on its slot",
-				System.Submit(CachedForSlot1, TTaskArgs<FBinding>{ Owner, Delta }) == 1);
+				System.Submit(CachedForSlot1, TTaskBatch<FBinding>{ Owner, Delta }) == 1);
 			System.Wait();
 			Check("B23 both submissions ran, and the derivation did not grow with the frames",
 				Owner.Ran == 2 * Delta && Ledger.Count() <= 4);
@@ -1701,7 +1710,7 @@ int RunTaskGraphBackendTest()
 
 			(void)System.Advance(1);
 			Check("B30 the recording submits at the open frame",
-				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
+				System.Submit(Frame, TTaskBatch<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
 			System.Wait();
 			Check("B30 the node ran the CLASS's own method (Position = Velocity * Dt)",
 				Light.Position.Get() == 1.5f && Light.Steps == 1);
@@ -1710,7 +1719,7 @@ int RunTaskGraphBackendTest()
 			// recording names two nodes. That is the whole reason recording is frame-free.
 			(void)System.Advance(2);
 			Check("B30 the same recording is submitted again at the next frame",
-				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt }) == 1
+				System.Submit(Frame, TTaskBatch<DemoLayer::FLightSwarm>{ Light, Dt }) == 1
 					&& Frame.SubmitCount() == 2);
 			System.Wait();
 			Check("B30 ... and the class ran twice, once per frame's node",
@@ -1746,8 +1755,8 @@ int RunTaskGraphBackendTest()
 
 			// One supply PER RECORDED NODE, in recorded order -- the pairing is visible at the call site.
 			Check("B31 the supplies line up with the recording, one per node",
-				System.Submit(Template, TTaskArgs<DemoLayer::FLightSwarm>{ Lights[0], Dt },
-					TTaskArgs<DemoLayer::FLightSwarm>{ Lights[1], Dt }) == 2);
+				System.Submit(Template, TTaskBatch<DemoLayer::FLightSwarm>{ Lights[0], Dt },
+					TTaskBatch<DemoLayer::FLightSwarm>{ Lights[1], Dt }) == 2);
 			System.Wait();
 			Check("B31 both nodes ran, each on its own instance",
 				Lights[0].Position.Get() == 1.0f && Lights[1].Position.Get() == 3.0f);
@@ -1756,7 +1765,7 @@ int RunTaskGraphBackendTest()
 			// it is refused -- and the first one still runs.
 			(void)System.Advance(2);
 			Check("B31 the same recording runs on another instance",
-				System.Submit(Template, TTaskArgs<DemoLayer::FLightSwarm>{ Lights[0], Dt }) == 1);
+				System.Submit(Template, TTaskBatch<DemoLayer::FLightSwarm>{ Lights[0], Dt }) == 1);
 			System.Wait();
 			Check("B31 ... and only the supplied instance moved",
 				Lights[0].Position.Get() == 2.0f && Lights[1].Position.Get() == 3.0f
@@ -1818,9 +1827,9 @@ int RunTaskGraphBackendTest()
 
 			(void)System.Advance(1);
 			Check("B33 a recording of different node types is supplied in the same order",
-				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Fast, Dt },
-					TTaskArgs<DemoLayer::FLightSwarmTimes>{ Slow, Dt, Times },
-					TTaskArgs<DemoLayer::FLightSwarm>{ Slow, Dt }) == 3);
+				System.Submit(Frame, TTaskBatch<DemoLayer::FLightSwarm>{ Fast, Dt },
+					TTaskBatch<DemoLayer::FLightSwarmTimes>{ Slow, Dt, Times },
+					TTaskBatch<DemoLayer::FLightSwarm>{ Slow, Dt }) == 3);
 			System.Wait();
 
 			// Fast: 2 * 0.5 = 1.  Slow: 3 steps of 4 * 0.5 = 6, then one more step = 8 (the ledger ordered the
@@ -1869,11 +1878,11 @@ int RunTaskGraphBackendTest()
 			{
 				if (Index % 2 == 0)
 				{
-					Supplies.Add(TTaskArgs<DemoLayer::FLightSwarm>{ Lights[Index], Dt });
+					Supplies.Add(TTaskBatch<DemoLayer::FLightSwarm>{ Lights[Index], Dt });
 				}
 				else
 				{
-					Supplies.Add(TTaskArgs<DemoLayer::FLightSwarmTimes>{ Lights[Index], Dt, Times });
+					Supplies.Add(TTaskBatch<DemoLayer::FLightSwarmTimes>{ Lights[Index], Dt, Times });
 				}
 			}
 
@@ -1907,13 +1916,13 @@ int RunTaskGraphBackendTest()
 
 			(void)System.Advance(1);
 			Check("B35 a supply handed in before a frame is open is fine (no order rule)",
-				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
+				System.Submit(Frame, TTaskBatch<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
 			System.Wait();
 
 			// ... and the SAME recording is submitted again with the same supply: nothing is re-recorded.
 			(void)System.Advance(2);
 			Check("B35 the same recording and supply serve the next frame",
-				System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
+				System.Submit(Frame, TTaskBatch<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
 			System.Wait();
 			Check("B35 ... and it ran again on the same instance",
 				Light.Position.Get() == 2.0f && Light.Steps == 2);
@@ -1946,10 +1955,10 @@ int RunTaskGraphBackendTest()
 			Frame.End();
 
 			(void)System.Advance(1);
-			(void)System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt });
+			(void)System.Submit(Frame, TTaskBatch<DemoLayer::FLightSwarm>{ Light, Dt });
 			System.Wait();
 			(void)System.Advance(3);                  // frame 2 was never simulated
-			(void)System.Submit(Frame, TTaskArgs<DemoLayer::FLightSwarm>{ Light, Dt });
+			(void)System.Submit(Frame, TTaskBatch<DemoLayer::FLightSwarm>{ Light, Dt });
 			System.Wait();
 			(void)System.Advance(5);                  // K = 2 ⇒ frames <= 3 are ended
 			Check("B36 a jumping counter retires by FRAME, not by call count", Retired == 3);

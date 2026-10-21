@@ -401,6 +401,54 @@ private:
 #endif
 };
 
+/// @brief Whether a type can BUILD one node of a binding: `Node(Key, Owner, Contexts...)` exists for exactly the
+///        contexts the binding's shape takes.
+///
+/// It is what lets `CBinding` stay a single sentence instead of a pile of member checks: the signature is
+/// decomposed here, so the check is the real call the supply will make.
+/// @tparam TBinding The candidate binding.
+/// @tparam TSignature Its shape's signature.
+template <typename TBinding, typename TSignature>
+struct TBuildsNode : std::false_type
+{
+};
+
+/// @brief The one case there is: a shape of N parameters.
+/// @tparam TBinding The candidate binding.
+/// @tparam TArgs The shape's parameters.
+template <typename TBinding, typename... TArgs>
+struct TBuildsNode<TBinding, void(TArgs...)> : std::bool_constant<requires (typename TBinding::FOwner& Owner,
+	TArgs&... Args)
+{
+	{ TBinding::Node(FTaskKey{}, Owner, Args...) } -> std::same_as<FTaskDesc>;
+}>
+{
+};
+
+/// @brief The BINDING PROTOCOL -- what a node kind is, stated once, for whoever wants to name one.
+///
+/// It is deliberately assembled from the two layers it must satisfy rather than listed member by member:
+///
+///   * `CRecordable` -- the recording protocol (`Type` / `StaticKey` / `Edges`, see `TaskBuffer.h`);
+///   * the INSTANCE face -- `FOwner` and the shape (`FShape::FSignature`), which is what a supply needs to know
+///     to hand over objects and contexts, and to rebuild the call (`Node`).
+///
+/// `TTaskBinding` (and so `MAHO_DECLARE_TASK_BINDING`) is ONE implementation. A second one -- a hand-written node
+/// kind, a test double, an execution layer with no access declaration -- is a first-class citizen as long as it
+/// satisfies this. Everything that consumes a node kind is constrained by THIS and not by the class.
+///
+/// It says nothing about the ACCESS DECLARATION (`List` / `TagName` / `bDeclared`): nothing outside `Node` reads
+/// it, so requiring it would be a rule nobody enforces.
+/// @tparam T The candidate.
+template <typename T>
+concept CBinding = CRecordable<T> && requires
+{
+	typename T::FOwner;
+	typename T::FShape;
+	typename T::FShape::FSignature;
+	requires TBuildsNode<T, typename T::FShape::FSignature>::value;
+};
+
 /// @brief The context POINTERS of a shape (`void(float)` -> `std::tuple<float*>`): what a supply carries, so a
 ///        context is never copied and never captured by a recording.
 /// @tparam TSignature The shape's signature.
@@ -416,97 +464,38 @@ struct TContextPointers<void(TArgs...)>
 	using FType = std::tuple<std::remove_reference_t<TArgs>*...>;
 };
 
-/// @brief ONE node's instance and contexts, supplied at SUBMIT -- in the recording's ORDER.
+/// @brief A SUPPLY: the instances and contexts ONE node kind runs on -- what a template recording is submitted
+///        with. Capacity 1 is the ordinary single-node entry; a span is a run (the count only the data knows).
 ///
-///     // recording (structure only: which types, in which order)
+///     // recording: structure only (which kinds, in which order)
 ///     Buffer.Begin();
 ///     Buffer.Record<FLightSwarm>();
 ///     Buffer.Record<FWorldSwarm>();
 ///     Buffer.Record<FLightSwarm>();
 ///     Buffer.End();
 ///
-///     // every frame: one entry per recorded node, IN THE SAME ORDER
+///     // submit: what each kind runs on
 ///     System.Submit(Buffer,
-///         TTaskArgs<FLightSwarm>{ Lights[0], Dt },
-///         TTaskArgs<FWorldSwarm>{ World, Dt },
-///         TTaskArgs<FLightSwarm>{ Lights[1], Dt });
+///         TTaskBatch<FLightSwarm>{ Lights[0], Dt },
+///         TTaskBatch<FWorldSwarm>{ World, Dt },
+///         TTaskBatch<FLightSwarm>{ Lights[1], Dt });
 ///
-/// This is the other half of a template record: the recording names the TYPES, this names what each of them
-/// runs on. The calls line up one-for-one, so the pairing is visible at the call site (and each node carries
-/// its OWN contexts -- a per-light delta time is no different from a shared one).
-/// @tparam TBinding The node type (task + owner type + shape).
-template <typename TBinding>
-class TTaskArgs
-{
-public:
-	/// @brief The owner type (what an instance is).
-	using FOwner = typename TBinding::FOwner;
-
-	/// @brief The context pointers the shape takes (a type, so `std::apply` can rebuild the call).
-	using FContexts = typename TContextPointers<typename TBinding::FShape::FSignature>::FType;
-
-	/// @brief One node's instance and contexts.
-	/// @tparam TArgs The contexts (must be exactly the shape's parameters).
-	/// @param Owner The instance.
-	/// @param Args The contexts (kept by ADDRESS: they must outlive the `Submit` call).
-	template <typename... TArgs>
-		requires std::is_same_v<std::tuple<TArgs*...>, FContexts>
-	explicit TTaskArgs(FOwner& Owner, TArgs&... Args)
-		: Instance(&Owner)
-		, Contexts(&Args...)
-	{
-	}
-
-	/// @brief The type this supply is for (what the matching recorded node must be).
-	/// @return The token.
-	[[nodiscard]] static const void* Type() noexcept { return TBinding::TypeToken(); }
-
-	/// @brief Whether this supply covers MANY nodes of one type (a batch) rather than the next node in order.
-	static constexpr bool bBatch = false;
-
-	/// @brief How many nodes it can supply (one: it is the next node in recorded order).
-	/// @return 1.
-	[[nodiscard]] std::size_t Capacity() const noexcept { return 1; }
-
-	/// @brief Builds this node (and reports which instance it runs on).
-	/// @param Occurrence Unused: an aligned supply is the next node, whoever it is.
-	/// @param OutInstance Filled with the instance token (what per-instance regions key on).
-	/// @return The node.
-	[[nodiscard]] FTaskDesc Apply(std::size_t Occurrence, const void*& OutInstance) const
-	{
-		(void)Occurrence;
-		OutInstance = Instance;
-		FTaskDesc Out;
-		std::apply([&](auto*... Context)
-			{
-				Out = TBinding::Node(INDEX_NONE, *Instance, *Context...);
-			}, Contexts);
-		return Out;
-	}
-
-private:
-	/// @brief The instance this node runs on.
-	FOwner* Instance = nullptr;
-
-	/// @brief This node's contexts.
-	FContexts Contexts;
-};
-
-/// @brief MANY nodes of ONE type: a run of instances plus the contexts they share -- the OTHER way to supply a
-/// template record, for a count only the DATA knows (200 lights).
-///
-///     Buffer.Begin();
-///     for (int Index = 0; Index < Count; ++Index) { Buffer.Record<FLightSwarm>(); }   // structure: N nodes
-///     Buffer.End();
-///
+///     // ... or, when the count comes from the data (200 lights):
+///     for (int Index = 0; Index < Count; ++Index) { Buffer.Record<FLightSwarm>(); }
 ///     System.Submit(Buffer, TTaskBatch<FLightSwarm>{ std::span{ Lights, Count }, Dt });
 ///
-/// It is matched by TYPE (and consumed by occurrence), not by position, so it is the right supply when a type's
-/// node count varies from frame to frame; `TTaskArgs` is the right one when the pairing should read at the call
-/// site. Both may appear in one `Submit`: a batch takes every node of its type, the aligned entries take the
-/// rest, in recorded order.
-/// @tparam TBinding The node type (task + owner type + shape).
+/// ## One type, one rule
+///
+/// A supply serves nodes of ITS type, in recorded order, until its capacity runs out -- which is why a
+/// one-node entry and an N-node run are the SAME type with a different capacity, and why the supply list's own
+/// order never matters. The pairing is still visible at the call site ("one entry per recorded node"), it just
+/// cannot be got wrong by reordering.
+///
+/// The contexts are kept BY ADDRESS (a context is never copied, and never captured by a recording): they must
+/// outlive the `Submit` call, and so must the instances.
+/// @tparam TBinding The node kind (a `CBinding`: task + owner type + shape).
 template <typename TBinding>
+	requires CBinding<TBinding>
 class TTaskBatch
 {
 public:
@@ -516,7 +505,7 @@ public:
 	/// @brief The context pointers the shape takes.
 	using FContexts = typename TContextPointers<typename TBinding::FShape::FSignature>::FType;
 
-	/// @brief The batch: one node per owner, all sharing the contexts.
+	/// @brief A run of instances, all sharing the contexts (one node each).
 	/// @tparam TArgs The contexts (must be exactly the shape's parameters).
 	/// @param InOwners The instances, in recorded order (must outlive the `Submit` call).
 	/// @param Args The contexts (kept by ADDRESS: they must outlive the `Submit` call).
@@ -528,7 +517,7 @@ public:
 	{
 	}
 
-	/// @brief The batch for ONE instance (shorthand for the count-of-one case).
+	/// @brief ONE node: the same thing with capacity 1 (the form that reads as "this node, on this object").
 	/// @tparam TArgs The contexts (must be exactly the shape's parameters).
 	/// @param Owner The instance.
 	/// @param Args The contexts (kept by ADDRESS: they must outlive the `Submit` call).
@@ -540,21 +529,18 @@ public:
 	{
 	}
 
-	/// @brief The type this supply is for.
+	/// @brief The type this supply is for (what the recorded node must be).
 	/// @return The token.
 	[[nodiscard]] static const void* Type() noexcept { return TBinding::TypeToken(); }
 
-	/// @brief Whether this supply covers MANY nodes of one type (yes: that is the point of a batch).
-	static constexpr bool bBatch = true;
-
-	/// @brief How many nodes it can supply (one per owner).
-	/// @return The owner count.
+	/// @brief How many nodes of that type it can serve (one per instance).
+	/// @return The instance count.
 	[[nodiscard]] std::size_t Capacity() const noexcept { return Owners.size(); }
 
-	/// @brief Builds the n-th node of this type.
+	/// @brief Builds the n-th node it serves.
 	/// @param Occurrence Which node of this type, in recorded order.
 	/// @param OutInstance Filled with the instance token (what per-instance regions key on).
-	/// @return The node; an empty `Body` when the batch has run out of owners.
+	/// @return The node; an empty `Body` when the run has no more instances.
 	[[nodiscard]] FTaskDesc Apply(std::size_t Occurrence, const void*& OutInstance) const
 	{
 		if (Occurrence >= Owners.size())
