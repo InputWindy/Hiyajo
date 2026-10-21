@@ -39,16 +39,20 @@ MAHO_END_DECLARE_TASK(Swarm)
 //
 /// One light. Inheriting `ISwarm` is the statement; the two `override`s are the compiler checking it.
 ///
-/// Its memory is PROPERTIES: the value is private, `Get()`/`Set()` are the only way in -- which is also the only
-/// way an access can be OBSERVED (the Debug honesty check is what that buys). A plain member like `Drag` has no
-/// region at all, so it is outside the conflict model: only properties take part in read/write ordering.
+/// Three kinds of field, one naming scheme:
+///
+///   * `Position` / `Velocity` are PROPERTIES: the value is private, `Get()`/`Edit()` are the only way in --
+///     which is also the only way an access can be OBSERVED (that is what the Debug honesty check buys);
+///   * `Drag` is a plain FIELD: it is NAMED (a declaration may order it) but has no channel, so nothing can be
+///     observed on it -- and the check says nothing about it, rather than guessing;
+///   * `Steps` is not named at all: a test counter, deliberately outside the conflict model.
 struct FLight : ISwarm
 {
 	MAHO_PROPERTY(float, Position);
 	MAHO_PROPERTY(float, Velocity);
 
-	/** A plain member: NOT monitored. If it ever has to be ordered against, make it a property. */
-	float Drag = 1.0f;
+	/** A named but UNOBSERVED field: declarable, written directly. */
+	MAHO_FIELD(float, Drag) = 1.0f;
 
 	/** How many times this light ran (a test counter, not model state). */
 	int Steps = 0;

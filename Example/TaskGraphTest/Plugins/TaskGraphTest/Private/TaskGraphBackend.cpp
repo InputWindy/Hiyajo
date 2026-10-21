@@ -165,6 +165,10 @@ namespace TaskGraphTest
 MAHO_DECLARE_FUNCTION_BINDING(FIntTickNode,
 	static_cast<void (TaskGraphTest::FIntTickOwner::*)(int&)>(&TaskGraphTest::FIntTickOwner::Tick),
 	MAHO_MEMORY_ACCESS_WRITE(TaskGraphTest::FB16Buffer));
+
+// B43: a NAMED plain field is declarable exactly like a property -- the difference is only that nothing can be
+// observed on it (no `Get`/`Edit` channel), so the honesty check stays silent about it.
+MAHO_DECLARE_ACCESSES(FDragAccesses, MAHO_MEMORY_ACCESS_WRITE(Maho::DemoLayer::FLight::Drag));
 MAHO_DECLARE_FUNCTION_BINDING(FOtherTickNode,
 	static_cast<void (TaskGraphTest::FOtherTickOwner::*)(int&)>(&TaskGraphTest::FOtherTickOwner::Tick),
 	MAHO_MEMORY_ACCESS_WRITE(TaskGraphTest::FB16Buffer));
@@ -2049,6 +2053,31 @@ int RunTaskGraphBackendTest()
 
 			Check("B42 a plain function's accesses are bound to it and inherited by the task that calls it",
 				FunctionRows == 2 && TaskRows == 2);
+		}
+
+		// B43: `MAHO_FIELD` is the BASE capability -- a plain field gets a NAME (a region tag), so a declaration can
+		// order it, while a property is that same name plus a CHANNEL (so the Debug check can observe it too).
+		{
+			using FDrag = FDragAccesses;
+			using FDragRegion = Maho::DemoLayer::FLight::DragRegion;
+			using FPositionRegion = Maho::DemoLayer::FLight::PositionRegion;
+
+			static_assert(Core::CRegion<FDragRegion> && Core::CValuedRegion<FDragRegion>);
+			static_assert(std::is_same_v<FDragRegion::FValue, float>);
+			static_assert(!requires(Maho::DemoLayer::FLight& L) { L.Drag.Access<Core::EMemoryAccess::Read>(); },
+				"a named field has no channel: there is nothing to observe on it");
+
+			std::size_t Rows = 0;
+			bool bWrote = false;
+			ForEachDeclaredAccess<FDrag>(
+				[&](std::string_view, Core::EMemoryAccess Mode)
+				{
+					++Rows;
+					bWrote = bWrote || Mode == Core::EMemoryAccess::Write;
+				});
+			Check("B43 a plain field is declarable like a property, and a distinct region",
+				Rows == 1 && bWrote
+					&& Core::RegionToken<FDragRegion>() != Core::RegionToken<FPositionRegion>());
 		}
 	}
 

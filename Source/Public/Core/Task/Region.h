@@ -350,12 +350,54 @@ private:
 	FValue Value{};
 };
 
+/// @brief Names ONE FIELD: emits the region tag a declaration refers to (`Name##Region`) and nothing else.
+///
+/// This is the BASE capability every field declaration stands on -- it is what "giving a piece of memory a name"
+/// means here. `MAHO_FIELD` adds plain storage under that name, `MAHO_PROPERTY` adds access-controlled storage,
+/// `MAHO_GLOBAL_PROPERTY` adds one at namespace scope; every one of them is this macro plus a storage form.
+///
+/// What it does NOT give: any handle. A named field is DECLARABLE (an access list can order it against other
+/// work) whether or not anything can be observed on it -- observation needs a channel (`TProperty`'s
+/// `Get`/`Edit`), and that is the property macros' business, not the name's.
+///
+/// The tag derives from `FRegionTag`, so the region is PER-INSTANCE: its copies are "this field of every object",
+/// and `(region, instance)` names exactly one of them.
+/// @param Type The value type (it becomes the region's `FValue`).
+/// @param Name The field's name (its region tag is `Name##Region`).
+#define MAHO_FIELD_REGION(Type, Name)                                                                     \
+	struct Name##Region : ::Maho::Core::FRegionTag                                                       \
+	{                                                                                                    \
+		/** @brief The value type this memory stores: what a binding of it may bind. */                   \
+		using FValue = Type;                                                                              \
+	}
+
+/// @brief Declares a PLAIN field that a declaration can name: the name, the storage, and no channel.
+///
+///     struct FEntity
+///     {
+///         MAHO_FIELD(float, Drag);           // -> struct DragRegion : FRegionTag { FValue = float; };
+///                                            //    float Drag;
+///         MAHO_FIELD(float, Speed) = 3.0f;   // the storage is a member, so it can be initialized as one
+///     };
+///
+///     MAHO_DECLARE_ACCESSES(FPhysicsTick, MAHO_MEMORY_ACCESS_WRITE(FEntity::Drag));   // <- declarable
+///
+/// Use it when the state must be ORDERED against other work but does not need a handle: the field is written
+/// directly (`Entity.Drag = 1`), so there is nothing to observe and the Debug honesty check stays silent about
+/// it -- a declaration it cannot verify, not a claim it accepts. Making it a `MAHO_PROPERTY` instead buys the
+/// channel (and the check) at the cost of going through `Get`/`Edit`.
+/// @param Type The value type (it becomes the region's `FValue`).
+/// @param Name The member's name (its region tag is `Name##Region`).
+#define MAHO_FIELD(Type, Name)                                                                            \
+	MAHO_FIELD_REGION(Type, Name);                                                                       \
+	Type Name
+
 /// @brief Declares one ACCESS-CONTROLLED field: the metadata for it (a nested region tag derived from the
 ///        field's NAME, carrying the value type) plus the property itself (storage private, `Get`/`Edit` only).
 ///
-/// A property is the ONLY per-instance memory a declaration can name. A plain member is not monitored at all:
-/// it carries no region, so it cannot be declared, cannot be observed, and does not take part in read/write
-/// conflicts -- if a piece of state must be ordered against, make it a property.
+/// It is `MAHO_FIELD` plus a CHANNEL: the storage becomes a `TProperty`, so every access goes through
+/// `Get()`/`Edit()` (which is also where the Debug honesty check observes it). Use it when the memory must be
+/// both ordered AND verified; use `MAHO_FIELD` when it only has to be ordered.
 ///
 ///     struct FEntity
 ///     {
@@ -376,11 +418,7 @@ private:
 /// @param Type The value type (it becomes the region's `FValue`).
 /// @param Name The member's name (its region tag is `Name##Region`).
 #define MAHO_PROPERTY(Type, Name)                                                                         \
-	struct Name##Region : ::Maho::Core::FRegionTag                                                       \
-	{                                                                                                    \
-		/** @brief The value type this memory stores: what a binding of it may bind. */                   \
-		using FValue = Type;                                                                              \
-	};                                                                                                   \
+	MAHO_FIELD_REGION(Type, Name);                                                                       \
 	::Maho::Core::TProperty<Name##Region> Name
 
 /// @brief Declares a GLOBAL property (namespace scope): one piece of memory with metadata of its own -- the
@@ -397,11 +435,7 @@ private:
 /// @param Name The property's name (its region tag is `Name##Region`).
 /// @param Type What is stored (it becomes the region's `FValue`).
 #define MAHO_GLOBAL_PROPERTY(Name, Type)                                                                 \
-	struct Name##Region : ::Maho::Core::FRegionTag                                                       \
-	{                                                                                                    \
-		/** @brief The value type this memory stores: what a binding of it may bind. */                   \
-		using FValue = Type;                                                                              \
-	};                                                                                                   \
+	MAHO_FIELD_REGION(Type, Name);                                                                       \
 	inline ::Maho::Core::TProperty<Name##Region> Name
 
 /// @brief A MEMORY BINDING: one piece of declared METADATA, mounted on ONE concrete piece of memory -- the
