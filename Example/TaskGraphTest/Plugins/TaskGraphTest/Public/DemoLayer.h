@@ -117,9 +117,12 @@ MAHO_DECLARE_FUNCTION_BINDING(FLightSwarmTimes, static_cast<void (FLight::*)(flo
 // `decltype(...)::FRegion`. That names exactly the same region, needs no namespace and no type inference, and
 // the access control of `decltype` is why a property must be PUBLIC (see `MAHO_PROPERTY`).
 //
+// It is the SAME macro as the hand-written one (a declaration is always anchored to a callable -- there is no
+// bare list form any more): only the fragments were derived instead of typed.
+//
 // This block is the observed-and-verified shape of a GENERATED declaration (see test B38): it must describe the
 // same memory as the binding above, or the generator is wrong.
-MAHO_DECLARE_ACCESSES(FLightSwarmScanned,
+MAHO_DECLARE_FUNCTION_BINDING(FLightSwarmScanned, static_cast<void (FLight::*)(float)>(&FLight::Swarm),
 	MAHO_MEMORY_ACCESS(decltype(FLight::Position)::FRegion, ::Maho::Core::EMemoryAccess::Write),
 	MAHO_MEMORY_ACCESS(decltype(FLight::Velocity)::FRegion, ::Maho::Core::EMemoryAccess::Read));
 

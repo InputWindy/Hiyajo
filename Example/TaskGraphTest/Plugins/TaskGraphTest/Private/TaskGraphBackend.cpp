@@ -91,32 +91,41 @@ MAHO_DECLARE_REGION(TaskGraphTest::FB16OutputRegion);
 namespace TaskGraphTest
 {
 	// The declarations: what each work item touches, as TYPE LISTS (composed by the compiler). Each one IS a
-	// type -- the macro DEFINES it, which is why the declarations live in this namespace (a namespace member
-	// cannot be defined from the outside) and why nothing is forward-declared here.
-	MAHO_DECLARE_ACCESSES(B16_Write, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
-	MAHO_DECLARE_ACCESSES(B16_Read, MAHO_MEMORY_ACCESS_READ(FB16Buffer));
-	MAHO_DECLARE_ACCESSES(B16_Destroy, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
-	MAHO_DECLARE_ACCESSES(B16_ChannelWrite, MAHO_MEMORY_ACCESS_WRITE(FB16Channel));
+	// type, and it is composed from the same fragments the library uses.
+	//
+	// NOTE: the library ships no bare-list macro any more -- a declaration is a list ANCHORED to a callable
+	// (`MAHO_DECLARE_FUNCTION_BINDING`), because memory access is packaged per function. These fixtures drive the
+	// LEDGER directly (no node runs), so the test composes the list itself out of `MAHO_ACCESS_MEMBERS`.
+#define TEST_DECLARE_ACCESSES(Name, ...)                                                                  \
+	struct Name                                                                                          \
+	{                                                                                                    \
+		MAHO_ACCESS_MEMBERS(Name, __VA_ARGS__);                                                          \
+	}
+
+	TEST_DECLARE_ACCESSES(B16_Write, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
+	TEST_DECLARE_ACCESSES(B16_Read, MAHO_MEMORY_ACCESS_READ(FB16Buffer));
+	TEST_DECLARE_ACCESSES(B16_Destroy, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
+	TEST_DECLARE_ACCESSES(B16_ChannelWrite, MAHO_MEMORY_ACCESS_WRITE(FB16Channel));
 
 	// A HELPER (a plain function) and a CALLER that pulls it in: the caller's list now carries the helper's
 	// write, and a declaration that was never made does not compile.
-	MAHO_DECLARE_ACCESSES(B16_Helper, MAHO_MEMORY_ACCESS_WRITE(FB16Output));
-	MAHO_DECLARE_ACCESSES(B16_Caller,
+	TEST_DECLARE_ACCESSES(B16_Helper, MAHO_MEMORY_ACCESS_WRITE(FB16Output));
+	TEST_DECLARE_ACCESSES(B16_Caller,
 		MAHO_MEMORY_ACCESS_READ(FB16Input),
 		MAHO_ACCESS_INCLUDE(B16_Helper));
 
 	// A DIAMOND: two paths to the same declaration. Reaching one access twice must stay harmless.
-	MAHO_DECLARE_ACCESSES(B16_DiamondLeft, MAHO_ACCESS_INCLUDE(B16_Helper));
-	MAHO_DECLARE_ACCESSES(B16_Diamond,
+	TEST_DECLARE_ACCESSES(B16_DiamondLeft, MAHO_ACCESS_INCLUDE(B16_Helper));
+	TEST_DECLARE_ACCESSES(B16_Diamond,
 		MAHO_ACCESS_INCLUDE(B16_DiamondLeft),
 		MAHO_ACCESS_INCLUDE(B16_Helper));
 
 	// A declaration that touches NOTHING: the shape `MAHO_ACCESS_NONE` exists for (an item that is a unit of
 	// work but has no ordering to derive).
-	MAHO_DECLARE_ACCESSES(B16_Nothing, MAHO_ACCESS_NONE);
+	TEST_DECLARE_ACCESSES(B16_Nothing, MAHO_ACCESS_NONE);
 
 	// B17: the METHOD's accesses first (a task is a function before it is a task)...
-	MAHO_DECLARE_ACCESSES(B17_Tick_Execute, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
+	TEST_DECLARE_ACCESSES(B17_Tick_Execute, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
 }
 
 // B24: a PROPERTY (storage private, Get/Edit only) and its declaration. Its region is the nested tag the macro
@@ -125,13 +134,13 @@ namespace TaskGraphTest
 // A global piece of memory, declared as a BINDING of its own: a region (per-instance, marked) + a property, so
 // the only way in is Get()/Set() and every access is observed.
 MAHO_GLOBAL_PROPERTY(B29_Counter, int);
-MAHO_DECLARE_ACCESSES(B29_Counter_Write, MAHO_MEMORY_ACCESS_WRITE(B29_Counter));
+TEST_DECLARE_ACCESSES(B29_Counter_Write, MAHO_MEMORY_ACCESS_WRITE(B29_Counter));
 
 struct B24_PropertyHolder
 {
 	MAHO_PROPERTY(int, Position);
 };
-MAHO_DECLARE_ACCESSES(B24_PropertyWrite,
+TEST_DECLARE_ACCESSES(B24_PropertyWrite,
 	MAHO_MEMORY_ACCESS_WRITE(B24_PropertyHolder::Position));
 
 // B18-B23: the owners those blocks run nodes on, and the bindings that declare what each of them touches.
@@ -168,7 +177,7 @@ MAHO_DECLARE_FUNCTION_BINDING(FIntTickNode,
 
 // B43: a NAMED plain field is declarable exactly like a property -- the difference is only that nothing can be
 // observed on it (no `Get`/`Edit` channel), so the honesty check stays silent about it.
-MAHO_DECLARE_ACCESSES(FDragAccesses, MAHO_MEMORY_ACCESS_WRITE(Maho::DemoLayer::FLight::Drag));
+TEST_DECLARE_ACCESSES(FDragAccesses, MAHO_MEMORY_ACCESS_WRITE(Maho::DemoLayer::FLight::Drag));
 MAHO_DECLARE_FUNCTION_BINDING(FOtherTickNode,
 	static_cast<void (TaskGraphTest::FOtherTickOwner::*)(int&)>(&TaskGraphTest::FOtherTickOwner::Tick),
 	MAHO_MEMORY_ACCESS_WRITE(TaskGraphTest::FB16Buffer));
@@ -956,9 +965,9 @@ int RunTaskGraphBackendTest()
 		// that into the predecessor keys. The default orders every hazard; the caller subtracts what it
 		// synchronizes itself (an exemption), because only it knows.
 		//
-		// The ledger eats the DECLARATION's own TYPE LIST (`B16_Read::List`, composed by the compiler through
-		// `MAHO_DECLARE_ACCESSES`) -- so the tokens it orders by are exactly the ones that were declared, and a
-		// type with no declaration is a compile error, not a run-time miss.
+		// The ledger eats the DECLARATION's own TYPE LIST (`B16_Read::List`, composed by the compiler out of the
+		// fragments) -- so the tokens it orders by are exactly the ones that were declared, and a type with no
+		// declaration is a compile error, not a run-time miss.
 		{
 			// A region's token is its DECLARED TYPE's row address: stable, and the same in every module.
 			Check("B16 a region's token is stable and TYPE-derived",

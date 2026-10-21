@@ -12,7 +12,7 @@
 ///   * **protocol / vocabulary** (no macro): `CRegion`, `CValuedRegion`, `TRegionName`, `RegionName`,
 ///     `RegionToken`, `FRegionTag`, `UsesSpelledName`, `IsPerInstanceRegion`, `TAccess`;
 ///   * **syntax** (what a layer WRITES): `MAHO_DECLARE_REGION`, `MAHO_PROPERTY`, `MAHO_GLOBAL_PROPERTY`,
-///     `MAHO_MEMORY_ACCESS_*`, `MAHO_READ`/`MAHO_WRITE`, `MAHO_ACCESS_*`, `MAHO_DECLARE_ACCESSES`,
+///     `MAHO_MEMORY_ACCESS_*`, `MAHO_READ`/`MAHO_WRITE`, `MAHO_ACCESS_*`, `MAHO_DECLARE_FUNCTION_BINDING`,
 ///     `MAHO_DECLARE_FUNCTION_BINDING`;
 ///   * **carrier / verdict**: `TProperty` (the handle that observes), `TMemoryBinding` (a view of memory that is
 ///     not an object), `FAccessObservation` (Debug: declared vs actually touched).
@@ -380,7 +380,7 @@ private:
 ///         MAHO_FIELD(float, Speed) = 3.0f;   // the storage is a member, so it can be initialized as one
 ///     };
 ///
-///     MAHO_DECLARE_ACCESSES(FPhysicsTick, MAHO_MEMORY_ACCESS_WRITE(FEntity::Drag));   // <- declarable
+///     MAHO_DECLARE_FUNCTION_BINDING(FPhysicsTick, &PhysicsTick,   // the anchor Names the memory below
 ///
 /// Use it when the state must be ORDERED against other work but does not need a handle: the field is written
 /// directly (`Entity.Drag = 1`), so there is nothing to observe and the Debug honesty check stays silent about
@@ -407,7 +407,7 @@ private:
 ///     };
 ///
 ///     // The access declaration names the MEMORY; the macro appends `Region`:
-///     MAHO_DECLARE_ACCESSES(FPhysicsTick_Execute, MAHO_MEMORY_ACCESS_WRITE(FEntity::Position));
+///     MAHO_DECLARE_FUNCTION_BINDING(FPhysicsTick, &PhysicsTick, MAHO_MEMORY_ACCESS_WRITE(FEntity::Position));
 ///     // And another piece of such memory can be mounted with the same metadata at run time:
 ///     TMemoryBinding<FEntity::PositionRegion> View(SomeOtherInt);
 ///
@@ -429,7 +429,7 @@ private:
 /// per-instance -- and for a global there is exactly one instance, which is what a global is.
 ///
 ///     MAHO_GLOBAL_PROPERTY(GCounter, int);                       // -> GCounterRegion + `GCounter`
-///     MAHO_DECLARE_ACCESSES(FTick_Execute, MAHO_MEMORY_ACCESS_WRITE(GCounter));   // the memory, not the tag
+///     MAHO_DECLARE_FUNCTION_BINDING(FTick, &Tick, MAHO_MEMORY_ACCESS_WRITE(GCounter));   // the memory, not the tag
 ///
 ///     GCounter.Edit() += 1;                                        // the only way in
 /// @param Name The property's name (its region tag is `Name##Region`).
@@ -534,7 +534,7 @@ using TWriteAccess = TAccess<TRegion, EMemoryAccess::Write>;
 
 // ── 3. the declaration ─────────────────────────────────────────────────────────────────────────────────
 
-/// @brief Whether a type IS a declaration: it composed an access list (see `MAHO_DECLARE_ACCESSES`). There is
+/// @brief Whether a type carries an access list -- what the ledger and a dump read. A BINDING carries one
 ///        no fallback, so a type that never declared its accesses is a compile error at the point of use
 ///        rather than a silently empty list.
 ///
@@ -581,7 +581,7 @@ using TWriteAccess = TAccess<TRegion, EMemoryAccess::Write>;
 /// @brief Pulls ANOTHER declaration's accesses into this one: a type-list splice, so it is transitive, free,
 ///        and a label that was never declared does not compile.
 ///
-/// It takes a DECLARATION (`MAHO_DECLARE_ACCESSES`), and also a BINDING (`MAHO_DECLARE_FUNCTION_BINDING`): a binding
+/// It composes the list every declaration macro uses -- the binding macros apply it inside their accesses type,
 /// exposes its `List`, so `MAHO_ACCESS_INCLUDE(FLightSwarm)` reads as "this node touches everything that node
 /// touches" -- the ordinary case for an implementation that runs another one.
 /// @param TDecl The declaration (or binding) to include.
@@ -606,7 +606,7 @@ struct FDeclaredAccess
 
 /// @brief The members a declaration consists of, WITHOUT the type that carries them -- so the same access
 ///        declaration can be written inside any type (a task's shape, see `Core/Task/Task.h`) as well as at
-///        namespace scope (a plain function's, see `MAHO_DECLARE_ACCESSES`).
+///        namespace scope (the binding macros apply it there).
 /// @param TDecl The declared name (`#TDecl` is what its metadata rows are keyed by, so it must be unique).
 /// @param ... The fragments: `MAHO_ACCESS_*` / `MAHO_ACCESS_INCLUDE` / `MAHO_ACCESS_NONE`.
 #define MAHO_ACCESS_MEMBERS(TDecl, ...) MAHO_ACCESS_MEMBERS_NAMED(#TDecl, __VA_ARGS__)
@@ -629,22 +629,7 @@ struct FDeclaredAccess
 	/** @brief Files the diagnostic rows, once, when this type is instantiated. */                        \
 	inline static const bool bFiled = ::Maho::Core::RegisterDeclaredAccesses(TagName, List{})
 
-/// @brief Declares what a piece of work touches -- the declaration IS a type (its name is its identity, its
-///        `List` is what the compiler composed, its rows are what a dump reads).
-///
-/// Invoke it in the DECLARATION'S OWN namespace (the macro defines the type, and a namespace member cannot be
-/// defined from the outside). The list is composed by the COMPILER (`TCatch` over the fragments), and the
-/// same macro files the diagnostic rows into the metadata store -- neither can be forgotten, because both
-/// come from this macro.
-/// @param TDecl The declaration's name (its identity, and the prefix its rows are keyed by).
-/// @param ... The fragments: `MAHO_ACCESS_*` / `MAHO_ACCESS_INCLUDE` / `MAHO_ACCESS_NONE`.
-#define MAHO_DECLARE_ACCESSES(TDecl, ...)                                                               \
-	struct TDecl                                                                                        \
-	{                                                                                                   \
-		MAHO_ACCESS_MEMBERS(TDecl, __VA_ARGS__);                                                        \
-	}
-
-/// @brief Files one declaration's rows into the metadata store (called by `MAHO_DECLARE_ACCESSES`).
+/// @brief Files one declaration's rows into the metadata store (called by the declaration macros).
 ///
 /// Two things per declaration, and the FIRST is not a diagnostic: its own row (no access suffix), whose
 /// ADDRESS is the declaration's identity token -- process-unique, because the store is one object per process
