@@ -50,7 +50,6 @@
 ///   * **where a node is submitted**. There is no `Submit` here on purpose: the caller already holds its
 ///     dispatcher.
 #pragma once
-#pragma once
 
 
 #include <Core/Task/AccessDerivation.h>
@@ -379,7 +378,8 @@ private:
 ///
 /// The contexts are kept BY ADDRESS (a context is never copied, and never captured by a recording): they must
 /// outlive the `Submit` call, and so must the instances.
-/// @tparam TBinding The node kind (a `CBinding`: task + owner type + shape).
+/// @tparam TBinding The node kind (a `CBinding`: an access declaration anchored to a MEMBER function, so it has
+///         an owner and a signature -- a free function's declaration has no owner and cannot be supplied).
 template <typename TBinding>
 	requires CBinding<TBinding>
 class TTaskBatch
