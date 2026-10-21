@@ -1,21 +1,23 @@
 /// @file
-/// @brief The REGION LANGUAGE: what a piece of memory is declared as, the vocabulary a declaration is worth
-///        (name, identity token, per-instance-ness), the storage that carries it (`MAHO_PROPERTY`), and the
-///        Debug-only observation that checks a declaration against what the code actually touched.
+/// @brief The REGION LANGUAGE: what a piece of memory is declared as, and the vocabulary a declaration is worth
+///        -- its NAME, its identity TOKEN, and whether it has one copy per instance.
 ///
-/// One header, because these are ONE thing: a region's protocol (`CRegion`), its READABLE name and its identity
-/// TOKEN are what the syntax macros and the property handle are built out of, and splitting them would only
-/// make `MAHO_PROPERTY` include three headers to say one sentence.
+/// This is the MEMORY side of the declaration layer, and it stops at the declaration: `MAHO_FIELD` gives a piece
+/// of memory a name (plus its storage), `MAHO_DECLARE_REGION` names memory some object owns. What the name is
+/// FOR is being referenced by an access list (`MAHO_MEMORY_ACCESS_*`), which is the function side's business.
+///
+/// Nothing here observes anything. An earlier iteration carried a property wrapper and a Debug "honesty check"
+/// (declared vs actually touched); both were removed (see design D29) because the declaration has to be settled
+/// before a verifier can be designed -- and a verifier is a diagnostic, never a source of edges.
 ///
 /// ## What is a protocol here and what is syntax
 ///
-///   * **protocol / vocabulary** (no macro): `CRegion`, `CValuedRegion`, `TRegionName`, `RegionName`,
-///     `RegionToken`, `FRegionTag`, `UsesSpelledName`, `IsPerInstanceRegion`, `TAccess`;
-///   * **syntax** (what a layer WRITES): `MAHO_DECLARE_REGION`, `MAHO_PROPERTY`, `MAHO_GLOBAL_PROPERTY`,
-///     `MAHO_MEMORY_ACCESS_*`, `MAHO_READ`/`MAHO_WRITE`, `MAHO_ACCESS_*`, `MAHO_DECLARE_FUNCTION_BINDING`,
-///     `MAHO_DECLARE_FUNCTION_BINDING`;
-///   * **carrier / verdict**: `TProperty` (the handle that observes), `TMemoryBinding` (a view of memory that is
-///     not an object), `FAccessObservation` (Debug: declared vs actually touched).
+///   * **protocol / vocabulary** (no macro): `CRegion`, `TRegionName`, `RegionName`, `RegionToken`,
+///     `FRegionTag`, `UsesSpelledName`, `IsPerInstanceRegion`, `TAccess`;
+///   * **syntax** (what a layer WRITES): `MAHO_DECLARE_REGION`, `MAHO_FIELD`, `MAHO_MEMORY_ACCESS_READ/WRITE`,
+///     `MAHO_ACCESS_INCLUDE`/`NONE`/`MEMBERS`;
+///   * **identity / rows**: `RegisterDeclaredAccesses`, `DeclarationToken`, `ForEachDeclaredAccess` -- what a
+///     dump and a token read, never what the derivation goes through.
 ///
 /// A region is a TYPE, and its identity IS that type: nothing here can be misspelled into a wrong region, and a
 /// declaration never names a string. The one naming rule: a region type is `<Name>Region` and callers name the
@@ -61,7 +63,7 @@ struct TRegionName
 ///        scope, once per region; write the type's qualified name, so the dump is unambiguous.
 ///
 /// INTERNAL, and the exception rather than the rule: a piece of memory that some object OWNS is a
-/// `MAHO_PROPERTY` (which declares its region itself, so nothing is named by hand). This is only for memory no
+/// `MAHO_FIELD` (which names its region itself, so nothing is named by hand). This is only for memory no
 /// object owns -- a scratch buffer, an arena, a resource handle -- where the region is a bare ordering identity
 /// with no storage and no handle. Application code does not call it.
 /// @param TRegion The region type (a tag type is enough; a nested type splits a bigger thing).
@@ -72,7 +74,7 @@ struct TRegionName
 		inline static constexpr std::string_view value = #TRegion;                                       \
 	}
 
-/// @brief The marker a region type inherits when it has no hand-written name: a property's nested tag, e.g.
+/// @brief The marker a region type inherits when it has no hand-written name: a field's nested tag, e.g.
 ///
 /// `MAHO_DECLARE_REGION` must be written at namespace scope, which a nested tag cannot have -- so a region that
 /// lives inside a type says so by INHERITING this, and its name/token come from the compiler's spelling of the
@@ -149,207 +151,6 @@ template <CRegion TRegion>
 	}
 }
 
-#if MAHO_DO_CHECK
-
-/// @brief One access the body actually made, as the handles saw it.
-struct FObservedAccess
-{
-	/// @brief The region it touched.
-	const void* Region = nullptr;
-
-	/// @brief Its readable name (for the report).
-	std::string_view Name{};
-
-	/// @brief Which copy of it.
-	const void* Instance = nullptr;
-
-	/// @brief How.
-	EMemoryAccess Mode = EMemoryAccess::Read;
-};
-
-/// @brief Checks that a node's DECLARATION is honest: what its body actually touched, against what its binding
-///        declared. Diagnostics only -- it never feeds the derivation (that happens at submit) and it is not
-///        built at all where `MAHO_DO_CHECK` is off.
-///
-/// A node wraps its body in one of these (see `TFunctionBinding::Node`); the per-instance region handles inside the
-/// body report into it through `ObserveAccess`. It then reports BOTH directions, because both are bugs:
-///
-///   * an access nobody declared      -> the edge the derivation needed is missing (a race);
-///   * a declared write nobody made   -> a spurious edge, and a false write can hide a real read->write hazard;
-///   * a declared read that WROTE     -> the declaration understated the access;
-///   * a declared region never touched -> a WARNING (the branch may simply not have run).
-///
-/// Only accesses that go through a handle are visible: a body touching memory some other way is invisible here,
-/// which is exactly why the "all shared memory goes through a handle" discipline is what makes this meaningful.
-class FAccessObservation
-{
-public:
-	/// @brief How many accesses/declarations one node may record before it stops counting (and says so).
-	static constexpr std::size_t MaxEntries = 64;
-
-	/// @brief Makes this the scope of the calling thread (a node body runs on one worker).
-	FAccessObservation() noexcept;
-
-	/// @brief Restores the previous scope (nesting is supported).
-	~FAccessObservation();
-
-	FAccessObservation(const FAccessObservation&) = delete;
-	FAccessObservation& operator=(const FAccessObservation&) = delete;
-
-	/// @brief Records one DECLARED access (called by the node wrapper, once per declared entry).
-	/// @param Region The region token.
-	/// @param Name Its readable name.
-	/// @param Mode The declared mode.
-	void Declare(const void* Region, std::string_view Name, EMemoryAccess Mode) noexcept;
-
-	/// @brief Records one actual access (called by the handles).
-	/// @param Region The region token.
-	/// @param Name Its readable name.
-	/// @param Instance Which copy (null for a singleton region).
-	/// @param Mode What was done.
-	void Observe(const void* Region, std::string_view Name, const void* Instance,
-		EMemoryAccess Mode) noexcept;
-
-	/// @brief Compares the two sets and reports what does not match (each (binding, region, direction) ONCE).
-	/// @param Binding The binding's name, so the line says which node kind is dishonest.
-	/// @return How many problems were found (0 = honest, which is the ordinary case).
-	std::size_t Report(std::string_view Binding) const;
-
-	/// @brief The scope of the calling thread, or null outside a node.
-	/// @return The scope.
-	[[nodiscard]] static FAccessObservation* Current() noexcept;
-
-private:
-	/// @brief True when `Mode` reads (the declaration covers a read; a write needs a declared write).
-	[[nodiscard]] static bool IsWrite(EMemoryAccess Mode) noexcept { return Mode == EMemoryAccess::Write; }
-
-	/// @brief The declared entries.
-	FObservedAccess Declared[MaxEntries]{};
-
-	/// @brief How many are used.
-	std::size_t DeclaredCount = 0;
-
-	/// @brief The observed entries.
-	FObservedAccess Observed[MaxEntries]{};
-
-	/// @brief How many are used.
-	std::size_t ObservedCount = 0;
-
-	/// @brief Whether an array ran out (reported once, so a busy node does not lie by silence).
-	bool bOverflowed = false;
-
-	/// @brief The scope this one replaced (nesting).
-	FAccessObservation* Previous = nullptr;
-};
-
-/// @brief Reports one access through a handle to the active scope (a no-op outside a node, and in Shipping --
-///        where the whole observation machinery does not exist, so a handle call compiles to the same code as
-///        before).
-/// @tparam TRegion The region declaration the handle is for.
-/// @param Instance Which copy (null for a singleton region).
-/// @param Mode What was done.
-template <typename TRegion>
-inline void ObserveAccess(const void* Instance, EMemoryAccess Mode) noexcept
-{
-	if (FAccessObservation* Scope = FAccessObservation::Current())
-	{
-		Scope->Observe(RegionToken<TRegion>(), RegionName<TRegion>(), Instance, Mode);
-	}
-}
-
-#else
-
-/// @brief Reports one access through a handle -- nothing at all where the observation is not built.
-/// @tparam TRegion The region declaration the handle is for.
-/// @param Instance Which copy (unused).
-/// @param Mode What was done (unused).
-template <typename TRegion>
-inline void ObserveAccess(const void*, EMemoryAccess) noexcept
-{
-}
-
-#endif
-
-/// @brief Whether a region declares what it STORES (`TRegion::FValue`): a property tag does; a bare
-///        `MAHO_DECLARE_REGION` tag does not (it is only an ordering identity).
-///
-/// This is the "can this metadata describe this memory?" question, answered at compile time: a
-/// `TMemoryBinding<TRegion>` only exists for a region that answers it, and its constructor only accepts the very
-/// type the region declared.
-/// @tparam TRegion The region type.
-template <typename TRegion>
-concept CValuedRegion = requires { typename TRegion::FValue; };
-
-/// @brief A property: one piece of memory whose storage is PRIVATE, so it can only be read or written through
-///        `Get`/`Edit` -- and those two ARE the two modes (`Get` hands out `const`, `Edit` a mutable reference).
-///
-/// This is the C#-style property the access layer wanted: "no naked access" is not a convention here, it is the
-/// only thing the type allows, so a body that touches this memory cannot silently skip the access vocabulary.
-/// The names are the MODES on purpose: there is no "setter" that takes a value (that would be an assignment
-/// dressed as a write), there is `Edit()` -- lending the reference out -- and `Get()`, lending it read-only.
-///
-/// A property belongs to its OWNER: `Instance()` is its address, which is what a per-owner ordering needs (two
-/// entities' `Position` are two pieces of memory, and the ledger keys them apart -- see `FMemoryAccess`).
-/// @tparam TRegion The region METADATA (a property tag): it carries the identity AND the value type, so the
-///        property cannot disagree with it.
-template <typename TRegion>
-	requires (CRegion<TRegion> && CValuedRegion<TRegion>)
-class TProperty
-{
-public:
-	/// @brief The region this property is (its identity).
-	using FRegion = TRegion;
-
-	/// @brief The value it stores -- taken from the region, never spelled twice.
-	using FValue = typename TRegion::FValue;
-
-	/// @brief The MODE-SELECTED access -- the one place an access is made, and the shape a marker macro wraps.
-	///
-	/// `Access<Read>()` hands out `const`, `Access<Write>()` a mutable reference: the mode is a TEMPLATE
-	/// ARGUMENT, so "this line reads" / "this line writes" is visible in the source (and to a scanner) instead
-	/// of being inferred from a function name. The `Write` overload does not exist on a `const` object at all,
-	/// so `const FLight& L; L.Position.Access<Write>()` is a compile error -- which is what makes the marker
-	/// trustworthy.
-	///
-	/// `Get`/`Edit` are the everyday spellings; they delegate here, so the observation happens in ONE place.
-	/// @tparam TMode What this access does (`Read` or `Write`).
-	/// @return The stored value, `const` for a read and mutable for a write.
-	template <EMemoryAccess TMode>
-		requires (TMode == EMemoryAccess::Read)
-	[[nodiscard]] const FValue& Access() const noexcept
-	{
-		ObserveAccess<TRegion>(this, TMode);
-		return Value;
-	}
-
-	/// @brief `Access<Write>`: the mutable form (absent on a `const` object).
-	/// @tparam TMode `Write`.
-	/// @return The stored value, mutable.
-	template <EMemoryAccess TMode>
-		requires (TMode == EMemoryAccess::Write)
-	[[nodiscard]] FValue& Access() noexcept
-	{
-		ObserveAccess<TRegion>(this, TMode);
-		return Value;
-	}
-
-	/// @brief READS it: hands out a `const` reference, so a "read" access cannot write through it.
-	/// @return The stored value, const.
-	[[nodiscard]] const FValue& Get() const noexcept { return Access<EMemoryAccess::Read>(); }
-
-	/// @brief WRITES it: hands out a mutable reference (this IS the "write" access).
-	/// @return The stored value, mutable -- `Value.Edit() = x` and `Value.Edit() += d` both work.
-	[[nodiscard]] FValue& Edit() noexcept { return Access<EMemoryAccess::Write>(); }
-
-	/// @brief This property's instance identity (its own address; stable for the owner's lifetime).
-	/// @return The instance token.
-	[[nodiscard]] const void* Instance() const noexcept { return this; }
-
-private:
-	/// @brief The storage -- private, which is what makes a naked access impossible.
-	FValue Value{};
-};
-
 /// @brief Declares a FIELD: its NAME (the region tag a declaration refers to), its storage, and no channel.
 ///
 /// This is the ATOMIC memory declaration -- every field form is this one plus a different storage shape, and what
@@ -366,8 +167,8 @@ private:
 ///         MAHO_MEMORY_ACCESS_WRITE(FEntity::Drag));          // the field is DECLARABLE by name
 ///
 /// What it does NOT give: any handle. A named field is DECLARABLE (an access list can order it against other
-/// work) whether or not anything can be observed on it -- observation needs a channel (`TProperty`'s
-/// `Get`/`Edit`), which is what `MAHO_PROPERTY` adds. So the honest check stays silent about a plain field: a
+/// work); there is no handle and no observation channel, and that is deliberate -- see design D29
+/// for why the declaration layer stops at declaring.
 /// declaration it cannot verify, not a claim it accepts.
 ///
 /// The tag derives from `FRegionTag`, so the region is PER-INSTANCE: its copies are "this field of every object",
@@ -381,129 +182,6 @@ private:
 		using FValue = Type;                                                                              \
 	};                                                                                                   \
 	Type Name
-
-/// @brief Declares one ACCESS-CONTROLLED field: the metadata for it (a nested region tag derived from the
-///        field's NAME, carrying the value type) plus the property itself (storage private, `Get`/`Edit` only).
-///
-/// It is `MAHO_FIELD` plus a CHANNEL: the storage becomes a `TProperty`, so every access goes through
-/// `Get()`/`Edit()` (which is also where the Debug honesty check observes it). Use it when the memory must be
-/// both ordered AND verified; use `MAHO_FIELD` when it only has to be ordered.
-///
-///     struct FEntity
-///     {
-///         MAHO_PROPERTY(int, Position);
-///         // -> struct PositionRegion : FRegionTag { using FValue = int; };
-///         //    TProperty<PositionRegion> Position;
-///     };
-///
-///     // The access declaration names the MEMORY; the macro appends `Region`:
-///     MAHO_DECLARE_FUNCTION_BINDING(FPhysicsTick, &PhysicsTick, MAHO_MEMORY_ACCESS_WRITE(FEntity::Position));
-///     // And another piece of such memory can be mounted with the same metadata at run time:
-///     TMemoryBinding<FEntity::PositionRegion> View(SomeOtherInt);
-///
-/// Write it in a section whose visibility the access declarations can see: **`public`**, in practice. That is
-/// not a style rule -- a generated declaration names the memory as `decltype(Owner::Member)::FRegion`, and
-/// `decltype` is subject to access control even though it is unevaluated, so a private property cannot be
-/// declared from outside the class.
-/// @param Type The value type (it becomes the region's `FValue`).
-/// @param Name The member's name (its region tag is `Name##Region`).
-#define MAHO_PROPERTY(Type, Name)                                                                         \
-	struct Name##Region : ::Maho::Core::FRegionTag                                                       \
-	{                                                                                                    \
-		/** @brief The value type this memory stores: what a binding of it may bind. */                   \
-		using FValue = Type;                                                                              \
-	};                                                                                                   \
-	::Maho::Core::TProperty<Name##Region> Name
-
-/// @brief Declares a GLOBAL property (namespace scope): one piece of memory with metadata of its own -- the
-///        counterpart of `MAHO_PROPERTY` (which does the same for a member).
-///
-/// The storage is a `TProperty`, so there is no naked access: everything goes through `Get()`/`Edit()`, which is
-/// also where an access is observed for the honesty check. The region tag inherits `FRegionTag`, so it is
-/// per-instance -- and for a global there is exactly one instance, which is what a global is.
-///
-///     MAHO_GLOBAL_PROPERTY(GCounter, int);                       // -> GCounterRegion + `GCounter`
-///     MAHO_DECLARE_FUNCTION_BINDING(FTick, &Tick, MAHO_MEMORY_ACCESS_WRITE(GCounter));   // the memory, not the tag
-///
-///     GCounter.Edit() += 1;                                        // the only way in
-/// @param Name The property's name (its region tag is `Name##Region`).
-/// @param Type What is stored (it becomes the region's `FValue`).
-#define MAHO_GLOBAL_PROPERTY(Name, Type)                                                                 \
-	struct Name##Region : ::Maho::Core::FRegionTag                                                       \
-	{                                                                                                    \
-		/** @brief The value type this memory stores: what a binding of it may bind. */                   \
-		using FValue = Type;                                                                              \
-	};                                                                                                   \
-	inline ::Maho::Core::TProperty<Name##Region> Name
-
-/// @brief A MEMORY BINDING: one piece of declared METADATA, mounted on ONE concrete piece of memory -- the
-///        memory-side counterpart of `TTaskBinding` (a declaration bound to an instance).
-///
-/// INTERNAL: application code reaches memory through `MAHO_PROPERTY` (which owns its storage, so there is
-/// nothing to mount). This is for the other case -- a region declared with `MAHO_DECLARE_REGION` describing
-/// memory that lives somewhere else (a ring's slot, an arena, a resource handle).
-///
-/// It is the vtable idea, one level down: the metadata is declared once (a region type, carrying its identity and
-/// the value type it stores), and at run time it is MOUNTED on a particular memory -- a ring's slot is literally
-/// "this metadata, on `Slices[i]`". The ledger then keys that access as `(region, &Slices[i])`, which is what
-/// makes two slots independent without any extra concept.
-///
-/// The check the user wants lives in the constructor: it accepts only `TRegion::FValue`, so metadata can never be
-/// mounted on memory of another type. The mode comes from the method (`Get` is const, `Edit` is mutable).
-/// @tparam TRegion The region METADATA (must declare what it stores).
-template <typename TRegion>
-	requires (CRegion<TRegion> && CValuedRegion<TRegion>)
-class TMemoryBinding
-{
-public:
-	/// @brief The value stored there, as the metadata declared it.
-	using FValue = typename TRegion::FValue;
-
-	/// @brief Mounts the metadata on one piece of memory.
-	/// @param Storage The memory (it must outlive every node that uses this binding).
-	explicit TMemoryBinding(FValue& Storage) noexcept
-		: Value(Storage)
-	{
-	}
-
-	/// @brief The MODE-SELECTED access on the mounted memory (see `TProperty::Access`).
-	/// @tparam TMode What this access does (`Read` or `Write`).
-	/// @return The memory, `const` for a read and mutable for a write.
-	template <EMemoryAccess TMode>
-		requires (TMode == EMemoryAccess::Read)
-	[[nodiscard]] const FValue& Access() const noexcept
-	{
-		ObserveAccess<TRegion>(&Value, TMode);
-		return Value;
-	}
-
-	/// @brief `Access<Write>`: the mutable form (absent on a `const` binding view).
-	/// @tparam TMode `Write`.
-	/// @return The memory, mutable.
-	template <EMemoryAccess TMode>
-		requires (TMode == EMemoryAccess::Write)
-	[[nodiscard]] FValue& Access() noexcept
-	{
-		ObserveAccess<TRegion>(&Value, TMode);
-		return Value;
-	}
-
-	/// @brief Reads it (a `const` reference: this access cannot write).
-	/// @return The memory, const.
-	[[nodiscard]] const FValue& Get() const noexcept { return Access<EMemoryAccess::Read>(); }
-
-	/// @brief WRITES it (a mutable reference: this IS the write access).
-	/// @return The memory.
-	[[nodiscard]] FValue& Edit() noexcept { return Access<EMemoryAccess::Write>(); }
-
-	/// @brief The instance token of this binding: the piece of memory itself.
-	/// @return The token.
-	[[nodiscard]] const void* Instance() const noexcept { return &Value; }
-
-private:
-	/// @brief The memory this binding is about (a reference: the binding is a view).
-	FValue& Value;
-};
 
 // ── 2. access, as a TYPE ───────────────────────────────────────────────────────────────────────────────
 
@@ -559,22 +237,6 @@ using TWriteAccess = TAccess<TRegion, EMemoryAccess::Write>;
 /// @brief One WRITE access, by the memory's NAME (the region is `Name` + `Region`).
 /// @param Name The memory (see `MAHO_MEMORY_ACCESS_READ` to the region rule).
 #define MAHO_MEMORY_ACCESS_WRITE(Name) MAHO_MEMORY_ACCESS(Name##Region, ::Maho::Core::EMemoryAccess::Write)
-
-/// @brief Marks a READ at the USE site: `MAHO_READ(Position)` is `Position.Access<Read>()`.
-///
-/// The two markers exist so "this line reads / writes" is SPELLED, not inferred from a function name: the
-/// operand is an ordinary expression (a property, or a mounted `TMemoryBinding`), the mode is the template
-/// argument, and the access is observed in exactly one place (`Access`). A `const` operand simply will not
-/// accept `MAHO_WRITE` -- the marker cannot lie about an object it cannot write.
-///
-/// (They are also what a source scanner looks for: a marker plus its enclosing class names the region, so an
-/// access declaration can be generated from the code that uses it -- see design D18.)
-/// @param Memory The property / mounted memory being read.
-#define MAHO_READ(Memory) ((Memory).Access<::Maho::Core::EMemoryAccess::Read>())
-
-/// @brief Marks a WRITE at the USE site: `MAHO_WRITE(Position)` is `Position.Access<Write>()`.
-/// @param Memory The property / mounted memory being written.
-#define MAHO_WRITE(Memory) ((Memory).Access<::Maho::Core::EMemoryAccess::Write>())
 
 /// @brief Pulls ANOTHER declaration's accesses into this one: a type-list splice, so it is transitive, free,
 ///        and a label that was never declared does not compile.
@@ -684,141 +346,6 @@ void ForEachDeclaredAccess(TVisitor&& Visit)
 			Row.Value == "w" ? EMemoryAccess::Write : EMemoryAccess::Read);
 	}
 }
-
-#if MAHO_DO_CHECK
-
-namespace Detail
-{
-	/// @brief The observation scope of the calling thread (a node body runs on one worker).
-	inline thread_local FAccessObservation* GObservingScope = nullptr;
-
-	/// @brief The (binding, region, direction) lines already printed, so a dishonest node says each ONCE.
-	inline std::unordered_set<std::string>& ReportedLines()
-	{
-		static std::unordered_set<std::string> Lines;
-		return Lines;
-	}
-
-	/// @brief Guards `ReportedLines` (nodes run on several workers).
-	inline std::mutex& ReportedMutex()
-	{
-		static std::mutex Mutex;
-		return Mutex;
-	}
-}
-
-inline FAccessObservation::FAccessObservation() noexcept
-	: Previous(Detail::GObservingScope)
-{
-	Detail::GObservingScope = this;
-}
-
-inline FAccessObservation::~FAccessObservation()
-{
-	Detail::GObservingScope = Previous;
-}
-
-inline FAccessObservation* FAccessObservation::Current() noexcept
-{
-	return Detail::GObservingScope;
-}
-
-inline void FAccessObservation::Declare(const void* Region, std::string_view Name,
-	EMemoryAccess Mode) noexcept
-{
-	if (DeclaredCount < MaxEntries)
-	{
-		Declared[DeclaredCount++] = FObservedAccess{ Region, Name, nullptr, Mode };
-	}
-	else
-	{
-		bOverflowed = true;
-	}
-}
-
-inline void FAccessObservation::Observe(const void* Region, std::string_view Name, const void* Instance,
-	EMemoryAccess Mode) noexcept
-{
-	if (ObservedCount < MaxEntries)
-	{
-		Observed[ObservedCount++] = FObservedAccess{ Region, Name, Instance, Mode };
-	}
-	else
-	{
-		bOverflowed = true;
-	}
-}
-
-inline std::size_t FAccessObservation::Report(std::string_view Binding) const
-{
-	std::size_t Problems = 0;
-
-	const auto Emit = [&](std::string_view What, const FObservedAccess& Entry)
-	{
-		++Problems;
-		std::string Line = std::string(Binding) + ": " + std::string(What);
-		if (!Entry.Name.empty())
-		{
-			Line += " ";
-			Line += std::string(Entry.Name);
-		}
-		std::lock_guard Lock(Detail::ReportedMutex());
-		if (Detail::ReportedLines().insert(Line).second)
-		{
-			ReportError(Line.c_str());
-		}
-	};
-
-	const auto Find = [](const FObservedAccess* Entries, std::size_t Count, const void* Region)
-	{
-		for (std::size_t Index = 0; Index < Count; ++Index)
-		{
-			if (Entries[Index].Region == Region)
-			{
-				return &Entries[Index];
-			}
-		}
-		return static_cast<const FObservedAccess*>(nullptr);
-	};
-
-	for (std::size_t Index = 0; Index < ObservedCount; ++Index)
-	{
-		const FObservedAccess& Seen = Observed[Index];
-		const FObservedAccess* DeclaredEntry = Find(Declared, DeclaredCount, Seen.Region);
-		if (DeclaredEntry == nullptr)
-		{
-			Emit("touched but did not declare", Seen);
-		}
-		else if (!IsWrite(DeclaredEntry->Mode) && IsWrite(Seen.Mode))
-		{
-			Emit("declared Read but WROTE", Seen);
-		}
-	}
-
-	for (std::size_t Index = 0; Index < DeclaredCount; ++Index)
-	{
-		const FObservedAccess& DeclaredEntry = Declared[Index];
-		const FObservedAccess* ObservedEntry = Find(Observed, ObservedCount, DeclaredEntry.Region);
-		if (ObservedEntry == nullptr)
-		{
-			Emit("declared but never touched (the branch may not have run)", DeclaredEntry);
-			continue;
-		}
-		if (IsWrite(DeclaredEntry.Mode) && !IsWrite(ObservedEntry->Mode))
-		{
-			Emit("declared Write but never wrote it", DeclaredEntry);
-		}
-	}
-
-	if (bOverflowed)
-	{
-		Emit("overflowed its observation (it touched more than the scope can count)", FObservedAccess{});
-	}
-
-	return Problems;
-}
-
-#endif
 
 }
 }

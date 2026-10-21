@@ -22,7 +22,7 @@
 ///
 ///   * the declaration must be COMPLETE: a callee whose accesses were never pulled in is a missing edge,
 ///     i.e. a race, and nothing at run time can notice. That is why a debug audit -- comparing what a body
-///     actually touched against what it declared -- exists next to this (`FAccessObservation`, in `Region.h`);
+///     actually touched against what it declared -- is NOT built yet (design D29): the declaration has to be settled first, and a verifier is a diagnostic, never a source of edges;
 ///   * the order is CONSERVATIVE: a caller holds its regions for its whole call, not only across the callee.
 ///
 /// ## No clock of its own

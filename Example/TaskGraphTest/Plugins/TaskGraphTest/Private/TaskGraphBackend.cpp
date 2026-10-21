@@ -128,20 +128,23 @@ namespace TaskGraphTest
 	TEST_DECLARE_ACCESSES(B17_Tick_Execute, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
 }
 
-// B24: a PROPERTY (storage private, Get/Edit only) and its declaration. Its region is the nested tag the macro
-// generates (`NameRegion : FRegionTag`), so there is no name to write by hand -- and the declaration below
-// names that tag, which is exactly what the accessors report.
-// A global piece of memory, declared as a BINDING of its own: a region (per-instance, marked) + a property, so
-// the only way in is Get()/Set() and every access is observed.
-MAHO_GLOBAL_PROPERTY(B29_Counter, int);
-TEST_DECLARE_ACCESSES(B29_Counter_Write, MAHO_MEMORY_ACCESS_WRITE(B29_Counter));
-
+// B24/B27: a FIELD and its declaration. The region is the nested tag `MAHO_FIELD` generates
+// (`NameRegion : FRegionTag`), so there is no name to write by hand -- the declaration below names that tag.
 struct B24_PropertyHolder
 {
-	MAHO_PROPERTY(int, Position);
+	MAHO_FIELD(int, Position);
 };
 TEST_DECLARE_ACCESSES(B24_PropertyWrite,
 	MAHO_MEMORY_ACCESS_WRITE(B24_PropertyHolder::Position));
+
+// A global piece of memory is a bare region (a singleton: `MAHO_DECLARE_REGION` marks it as one) plus whatever
+// storage it has.
+struct B29_CounterRegion
+{
+};
+MAHO_DECLARE_REGION(B29_CounterRegion);
+inline int B29_Counter = 0;
+TEST_DECLARE_ACCESSES(B29_Counter_Write, MAHO_MEMORY_ACCESS_WRITE(B29_Counter));
 
 // B18-B23: the owners those blocks run nodes on, and the bindings that declare what each of them touches.
 // The bindings are declared HERE, at `Maho` scope, because they are explicit specializations of
@@ -1494,44 +1497,38 @@ int RunTaskGraphBackendTest()
 				A.Ran == 1 && B.Ran == 2 && C.Ran == 3);
 		}
 
-		// B24: PROPERTIES -- a field whose storage is private, so the only way to touch it is Get()/Set(), and
-		// those two carry the mode (Get hands out const). Its region is the nested TAG the macro generates, so
-		// nothing is named by hand: two properties of the SAME type are still two regions.
+		// B24: FIELDS -- a named piece of memory. Its region is the nested TAG the macro generates, so nothing is
+		// named by hand: two fields of the SAME value type are still two regions.
 		{
 			struct FEntity
 			{
-				MAHO_PROPERTY(int, Position);
-				MAHO_PROPERTY(int, Scale);      // same value type, different property
-				MAHO_PROPERTY(float, Blur);
+				MAHO_FIELD(int, Position);
+				MAHO_FIELD(int, Scale);      // same value type, different field
+				MAHO_FIELD(float, Blur);
 			};
-
-			// The mode is the reference qualification: Get cannot write, Set can.
-			static_assert(std::is_same_v<decltype(std::declval<FEntity&>().Position.Get()), const int&>);
-			static_assert(std::is_same_v<decltype(std::declval<FEntity&>().Position.Edit()), int&>);
 
 			// The identity is the tag: same value type, different names, different regions.
 			using FPositionRegion = FEntity::PositionRegion;
 			using FScaleRegion = FEntity::ScaleRegion;
 			static_assert(!std::is_same_v<FPositionRegion, FScaleRegion>);
-			Check("B24 two properties of the same type are two regions",
+			Check("B24 two fields of the same type are two regions",
 				Core::RegionToken<FPositionRegion>() != Core::RegionToken<FScaleRegion>()
 					&& Core::RegionToken<FPositionRegion>() == Core::RegionToken<FPositionRegion>());
 
-			// ... and each instance knows which piece of memory it is.
+			// ... and the ledger tells two instances' copies apart by the INSTANCE the node runs on.
 			FEntity A;
 			FEntity B;
-			Check("B24 two instances of one property are two pieces of memory",
-				A.Position.Instance() != B.Position.Instance());
+			Check("B24 two instances of one field are two pieces of memory", &A.Position != &B.Position);
 
-			// A namespace-scope memory binding is the same thing for global memory: a region of its own plus a
-			// property, so it is nameable on the declaration side and unreachable except through Get/Edit.
-			B29_Counter.Edit() = 5;
-			Check("B29 a declared memory binding is a property with a region of its own",
-				B29_Counter.Get() == 5
+			// A namespace-scope piece of memory is a bare region (a singleton), named once and used by any
+			// declaration that orders against it.
+			B29_Counter = 5;
+			Check("B29 a declared global region is a region of its own",
+				B29_Counter == 5
 					&& Core::RegionName<B29_CounterRegion>() != std::string_view{}
 					&& Core::RegionToken<B29_CounterRegion>() != nullptr);
 
-			// A property region is a region like any other: it can be declared and derived from.
+			// A field region is a region like any other: it can be declared and derived from.
 			{
 				FMemoryAccessLedger Ledger(2);
 				const FTaskKey Earlier = KeyOf("B24.Earlier");
@@ -1539,9 +1536,9 @@ int RunTaskGraphBackendTest()
 
 				// (the declaration lives at namespace scope, below -- a local struct cannot be the tag)
 				B24_PropertyHolder Holder;
-				Holder.Position.Edit() = 3;
+				Holder.Position = 3;
 				const FTaskEdges Derived = Ledger.Record<B24_PropertyWrite>(KeyOf("B24.Later"), 1);
-				Check("B24 a declared property region derives an edge", Derived.Predecessors.size() == 1);
+				Check("B24 a declared field region derives an edge", Derived.Predecessors.size() == 1);
 			}
 		}
 
@@ -1578,66 +1575,24 @@ int RunTaskGraphBackendTest()
 			Check("B25 ... and ran", Owner.Ran == Delta);
 		}
 
-		// B27: the INSTANCE dimension -- what replaced the hand-off marker. Two owners of one type writing the
-		// SAME property region are two pieces of memory (no edge); the same owner twice is the same memory (edge).
+		// B27: the INSTANCE dimension. Two owners of one type writing the SAME field region are two pieces of
+		// memory (no edge); the same owner twice is the same memory (edge).
 		{
 			FMemoryAccessLedger Ledger(4);
 			B24_PropertyHolder A;
 			B24_PropertyHolder B;
 
-			// A memory binding is a VIEW of external memory, and the metadata decides what it may be mounted on.
-			int Storage = 7;
-			Core::TMemoryBinding<B24_PropertyHolder::PositionRegion> Binding(Storage);
-			static_assert(std::is_same_v<decltype(Binding.Get()), const int&>);   // the type came from the metadata
-			Binding.Edit() = 9;
-			Check("B27 a memory binding is a view of external memory",
-				Binding.Get() == 9 && Binding.Instance() == &Storage);
-
 			const FTaskKey WriteA = KeyOf("B27.A");
 			(void)Ledger.Record<B24_PropertyWrite>(WriteA, 1, &A);
 			const Core::FTaskEdges ReadB =
 				Ledger.Record<B24_PropertyWrite>(KeyOf("B27.B"), 1, &B);
-			Check("B27 the same property region on ANOTHER instance does not order (two pieces of memory)",
+			Check("B27 the same field region on ANOTHER instance does not order (two pieces of memory)",
 				ReadB.Predecessors.empty());
 
 			const Core::FTaskEdges ReadA =
 				Ledger.Record<B24_PropertyWrite>(KeyOf("B27.A2"), 1, &A);
 			Check("B27 ... but on the SAME instance it does",
 				ReadA.Predecessors.size() == 1 && ReadA.Predecessors[0] == WriteA);
-		}
-
-		// B28: the HONESTY CHECK itself. A node's scope is fed the declaration (by the binding) and the accesses
-		// (by the handles); Report() says what does not match -- both directions, and the warning for a branch
-		// that never ran.
-		{
-			const auto Region = [] { return Core::RegionToken<TaskGraphTest::FB16BufferRegion>(); };
-			const auto Name = [] { return Core::RegionName<TaskGraphTest::FB16BufferRegion>(); };
-			const auto OtherRegion = [] { return Core::RegionToken<TaskGraphTest::FB16ChannelRegion>(); };
-			const auto OtherName = [] { return Core::RegionName<TaskGraphTest::FB16ChannelRegion>(); };
-
-			{
-				Core::FAccessObservation Scope;
-				Scope.Declare(Region(), Name(), Core::EMemoryAccess::Read);
-				Scope.Observe(OtherRegion(), OtherName(), nullptr, Core::EMemoryAccess::Write);
-				Check("B28 touching memory nobody declared is reported", Scope.Report("B28.Undeclared") >= 1);
-			}
-			{
-				Core::FAccessObservation Scope;
-				Scope.Declare(Region(), Name(), Core::EMemoryAccess::Write);
-				Check("B28 a declared write nobody made is reported", Scope.Report("B28.NeverWrote") >= 1);
-			}
-			{
-				Core::FAccessObservation Scope;
-				Scope.Declare(Region(), Name(), Core::EMemoryAccess::Read);
-				Scope.Observe(Region(), Name(), nullptr, Core::EMemoryAccess::Write);
-				Check("B28 a declared READ that actually WROTE is reported", Scope.Report("B28.WeakDecl") >= 1);
-			}
-			{
-				Core::FAccessObservation Scope;
-				Scope.Declare(Region(), Name(), Core::EMemoryAccess::Write);
-				Scope.Observe(Region(), Name(), nullptr, Core::EMemoryAccess::Write);
-				Check("B28 an honest node reports nothing", Scope.Report("B28.Honest") == 0);
-			}
 		}
 
 		// B23: the ONE-STOP environment (`FTaskSystem`) -- graph + ledger + dispatcher in one object, with the
@@ -1705,8 +1660,8 @@ int RunTaskGraphBackendTest()
 		// B30: the four steps of the block above the test bodies -- interface, implementation, binding, run.
 		// Nothing new is shown here on purpose: this is what a developer's code looks like when it works.
 		{
-			Maho::DemoLayer::FLight Light;
-			Light.Velocity.Edit() = 3.0f;                  // a property: private value, Get()/Edit() only
+			Maho::DemoLayer::FLight Light{};
+			Light.Velocity = 3.0f;                  // a property: private value, Get()/Edit() only
 			float Dt = 0.5f;
 
 			FThreadPool Pool(2);
@@ -1728,7 +1683,7 @@ int RunTaskGraphBackendTest()
 				System.Submit(Frame, TTaskBatch<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
 			System.Wait();
 			Check("B30 the node ran the CLASS's own method (Position = Velocity * Dt)",
-				Light.Position.Get() == 1.5f && Light.Steps == 1);
+				Light.Position == 1.5f && Light.Steps == 1);
 
 			// ... and submit the SAME recording at the next frame: the frame is injected at submit, so one
 			// recording names two nodes. That is the whole reason recording is frame-free.
@@ -1738,16 +1693,16 @@ int RunTaskGraphBackendTest()
 					&& Frame.SubmitCount() == 2);
 			System.Wait();
 			Check("B30 ... and the class ran twice, once per frame's node",
-				Light.Position.Get() == 3.0f && Light.Steps == 2);
+				Light.Position == 3.0f && Light.Steps == 2);
 		}
 
 		// B31: a TEMPLATE recording -- STRUCTURE only (which types, in which order). The instances and the
 		// contexts are not in it at all: they arrive with `Submit`, so the same recording runs on any objects,
 		// in any frame, and no address (owner OR context) is ever baked into it.
 		{
-			Maho::DemoLayer::FLight Lights[2];
-			Lights[0].Velocity.Edit() = 2.0f;
-			Lights[1].Velocity.Edit() = 6.0f;
+			Maho::DemoLayer::FLight Lights[2]{};
+			Lights[0].Velocity = 2.0f;
+			Lights[1].Velocity = 6.0f;
 			float Dt = 0.5f;
 
 			FThreadPool Pool(2);
@@ -1774,7 +1729,7 @@ int RunTaskGraphBackendTest()
 					TTaskBatch<DemoLayer::FLightSwarm>{ Lights[1], Dt }) == 2);
 			System.Wait();
 			Check("B31 both nodes ran, each on its own instance",
-				Lights[0].Position.Get() == 1.0f && Lights[1].Position.Get() == 3.0f);
+				Lights[0].Position == 1.0f && Lights[1].Position == 3.0f);
 
 			// The SAME recording, next frame, a DIFFERENT supply (one entry): the SECOND node has no supply, so
 			// it is refused -- and the first one still runs.
@@ -1783,7 +1738,7 @@ int RunTaskGraphBackendTest()
 				System.Submit(Template, TTaskBatch<DemoLayer::FLightSwarm>{ Lights[0], Dt }) == 1);
 			System.Wait();
 			Check("B31 ... and only the supplied instance moved",
-				Lights[0].Position.Get() == 2.0f && Lights[1].Position.Get() == 3.0f
+				Lights[0].Position == 2.0f && Lights[1].Position == 3.0f
 					&& Lights[0].Steps == 2 && Lights[1].Steps == 1);
 		}
 
@@ -1791,10 +1746,10 @@ int RunTaskGraphBackendTest()
 		// structure can follow the data), and the supply is one span matched by TYPE (not by position).
 		{
 			constexpr int Count = 3;
-			Maho::DemoLayer::FLight Lights[Count];
+			Maho::DemoLayer::FLight Lights[Count]{};
 			for (int Index = 0; Index < Count; ++Index)
 			{
-				Lights[Index].Velocity.Edit() = static_cast<float>(Index + 1);
+				Lights[Index].Velocity = static_cast<float>(Index + 1);
 			}
 			float Dt = 0.5f;
 
@@ -1813,18 +1768,18 @@ int RunTaskGraphBackendTest()
 				System.Submit(Batch, TTaskBatch<DemoLayer::FLightSwarm>{ std::span{ Lights }, Dt }) == Count);
 			System.Wait();
 			Check("B32 every instance ran exactly once, in recorded order",
-				Lights[0].Position.Get() == 0.5f && Lights[1].Position.Get() == 1.0f
-					&& Lights[2].Position.Get() == 1.5f
+				Lights[0].Position == 0.5f && Lights[1].Position == 1.0f
+					&& Lights[2].Position == 1.5f
 					&& Lights[0].Steps == 1 && Lights[1].Steps == 1 && Lights[2].Steps == 1);
 		}
 
 		// B33: a recording of DIFFERENT types (and of one task's two shapes), each supplied with its own
 		// arguments -- the ordinary way a layer's frame is assembled.
 		{
-			Maho::DemoLayer::FLight Fast;
-			Maho::DemoLayer::FLight Slow;
-			Fast.Velocity.Edit() = 2.0f;
-			Slow.Velocity.Edit() = 4.0f;
+			Maho::DemoLayer::FLight Fast{};
+			Maho::DemoLayer::FLight Slow{};
+			Fast.Velocity = 2.0f;
+			Slow.Velocity = 4.0f;
 			float Dt = 0.5f;
 			int Times = 3;                                  // contexts are taken BY REFERENCE: name them
 
@@ -1850,7 +1805,7 @@ int RunTaskGraphBackendTest()
 			// Fast: 2 * 0.5 = 1.  Slow: 3 steps of 4 * 0.5 = 6, then one more step = 8 (the ledger ordered the
 			// two writers of Slow.Position against each other, whichever thread they landed on).
 			Check("B33 each node ran its own shape on its own instance, in the recorded order",
-				Fast.Position.Get() == 1.0f && Slow.Position.Get() == 8.0f
+				Fast.Position == 1.0f && Slow.Position == 8.0f
 					&& Fast.Steps == 1 && Slow.Steps == 4);
 		}
 
@@ -1859,10 +1814,10 @@ int RunTaskGraphBackendTest()
 		// (`FTaskSupplies`), which is what stores them (a submit takes views of it).
 		{
 			constexpr int Count = 4;
-			Maho::DemoLayer::FLight Lights[Count];
+			Maho::DemoLayer::FLight Lights[Count]{};
 			for (int Index = 0; Index < Count; ++Index)
 			{
-				Lights[Index].Velocity.Edit() = static_cast<float>(Index + 1);
+				Lights[Index].Velocity = static_cast<float>(Index + 1);
 			}
 			float Dt = 0.5f;
 
@@ -1908,15 +1863,15 @@ int RunTaskGraphBackendTest()
 
 			// Even nodes: one step (v * 0.5). Odd nodes: three steps (v * 0.5 * 3).
 			Check("B34 every node ran with the supply added in ITS iteration",
-				Lights[0].Position.Get() == 0.5f && Lights[1].Position.Get() == 3.0f
-					&& Lights[2].Position.Get() == 1.5f && Lights[3].Position.Get() == 6.0f);
+				Lights[0].Position == 0.5f && Lights[1].Position == 3.0f
+					&& Lights[2].Position == 1.5f && Lights[3].Position == 6.0f);
 		}
 
 		// B35: the ORDER RULES -- a supply is a SUBMIT argument, so it has no order rule against `Advance`;
 		// what it must outlive is the submit call (the instances and contexts it points at, not the entry).
 		{
-			Maho::DemoLayer::FLight Light;
-			Light.Velocity.Edit() = 2.0f;
+			Maho::DemoLayer::FLight Light{};
+			Light.Velocity = 2.0f;
 			float Dt = 0.5f;
 
 			FThreadPool Pool(2);
@@ -1940,14 +1895,14 @@ int RunTaskGraphBackendTest()
 				System.Submit(Frame, TTaskBatch<DemoLayer::FLightSwarm>{ Light, Dt }) == 1);
 			System.Wait();
 			Check("B35 ... and it ran again on the same instance",
-				Light.Position.Get() == 2.0f && Light.Steps == 2);
+				Light.Position == 2.0f && Light.Steps == 2);
 		}
 
 		// B36: the frame counter JUMPS (1 -> 3 -> 5). Retirement is keyed by FRAME NUMBER, so `Advance(5)` ends
 		// frame 3 (the one that is K back), not "the K-th call back" -- with a call-counted ring the skipped
 		// frame would still be in flight while the ledger aged its accessors out.
 		{
-			Maho::DemoLayer::FLight Light;
+			Maho::DemoLayer::FLight Light{};
 			float Dt = 0.1f;
 
 			FThreadPool Pool(2);
@@ -1983,37 +1938,10 @@ int RunTaskGraphBackendTest()
 			System.OnAdvance.Unbind(Sub);
 		}
 
-		// B37: the MODE-SELECTED access (`Access<Mode>()` / the `MAHO_READ`/`MAHO_WRITE` markers). The mode is
-		// a template argument, and a const object does not even OFFER the write overload -- which is what makes
-		// the marker trustworthy (a scanner, and a reviewer, can see the mode, and it cannot lie on a const).
+		// B38: the declaration a GENERATOR can write: `Owner::MemberRegion` is the region's name, so a tool that
+		// reads a body and emits fragments cannot drift from the hand-written binding.
 		{
-			static_assert(requires(Maho::DemoLayer::FLight& L) { MAHO_WRITE(L.Position); });
-			static_assert(requires(Maho::DemoLayer::FLight& L) { MAHO_READ(L.Velocity); });
-			static_assert(requires(const Maho::DemoLayer::FLight& L) { MAHO_READ(L.Velocity); });
-
-			// The negative is spelled through a member pointer: "a const property cannot be asked for the
-			// mutable access" (MSVC diagnoses the raw call inside `requires` as a hard error, not SFINAE).
-			using FLightVelocity = ::Maho::Core::TProperty<Maho::DemoLayer::FLight::VelocityRegion>;
-			using FWriteAccess = float& (FLightVelocity::*)() noexcept;
-			static_assert(!std::is_invocable_v<FWriteAccess, const FLightVelocity&>);
-
-			Maho::DemoLayer::FLight Light;
-			MAHO_WRITE(Light.Velocity) = 4.0f;
-			const Maho::DemoLayer::FLight& ConstLight = Light;
-			Check("B37 the marker is a read on a const object and a write on a mutable one",
-				MAHO_READ(ConstLight.Velocity) == 4.0f);
-
-			// The named pair delegates to the same place: same value, same single observation site.
-			MAHO_WRITE(Light.Position) = MAHO_READ(Light.Velocity) * 0.5f;
-			Check("B37 Get/Edit and the markers are the same access", Light.Position.Get() == 2.0f);
-		}
-
-		// B38: the declaration a SCANNER can write (design D18): `decltype(Owner::Member)::FRegion` names exactly
-		// the region `Owner::MemberRegion` does -- so a generated declaration and a hand-written one cannot
-		// drift, and the generator needs no naming rule and no namespace.
-		{
-			static_assert(std::is_same_v<decltype(Maho::DemoLayer::FLight::Position)::FRegion,
-				Maho::DemoLayer::FLight::PositionRegion>);
+			static_assert(std::is_same_v<Maho::DemoLayer::FLight::PositionRegion::FValue, float>);
 
 			std::size_t Rows = 0;
 			bool bWrotePosition = false;
@@ -2064,17 +1992,17 @@ int RunTaskGraphBackendTest()
 				FunctionRows == 2 && TaskRows == 2);
 		}
 
-		// B43: `MAHO_FIELD` is the BASE capability -- a plain field gets a NAME (a region tag), so a declaration can
-		// order it, while a property is that same name plus a CHANNEL (so the Debug check can observe it too).
+		// B43: `MAHO_FIELD` gives a field a NAME (a region tag) plus its storage, so a declaration can order it and
+		// nothing else is implied -- there is no handle and no observation channel in this layer.
 		{
 			using FDrag = FDragAccesses;
 			using FDragRegion = Maho::DemoLayer::FLight::DragRegion;
 			using FPositionRegion = Maho::DemoLayer::FLight::PositionRegion;
 
-			static_assert(Core::CRegion<FDragRegion> && Core::CValuedRegion<FDragRegion>);
+			static_assert(Core::CRegion<FDragRegion>);
 			static_assert(std::is_same_v<FDragRegion::FValue, float>);
-			static_assert(!requires(Maho::DemoLayer::FLight& L) { L.Drag.Access<Core::EMemoryAccess::Read>(); },
-				"a named field has no channel: there is nothing to observe on it");
+			static_assert(std::is_same_v<std::remove_reference_t<decltype(std::declval<Maho::DemoLayer::FLight&>().Drag)>, float>,
+				"a named field is the storage itself: there is no wrapper and no channel");
 
 			std::size_t Rows = 0;
 			bool bWrote = false;
@@ -2084,7 +2012,7 @@ int RunTaskGraphBackendTest()
 					++Rows;
 					bWrote = bWrote || Mode == Core::EMemoryAccess::Write;
 				});
-			Check("B43 a plain field is declarable like a property, and a distinct region",
+			Check("B43 a named field is declarable, and is a region of its own",
 				Rows == 1 && bWrote
 					&& Core::RegionToken<FDragRegion>() != Core::RegionToken<FPositionRegion>());
 		}

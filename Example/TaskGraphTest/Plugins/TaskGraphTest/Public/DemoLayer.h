@@ -39,19 +39,12 @@ MAHO_END_DECLARE_TASK(Swarm)
 //
 /// One light. Inheriting `ISwarm` is the statement; the two `override`s are the compiler checking it.
 ///
-/// Three kinds of field, one naming scheme:
-///
-///   * `Position` / `Velocity` are PROPERTIES: the value is private, `Get()`/`Edit()` are the only way in --
-///     which is also the only way an access can be OBSERVED (that is what the Debug honesty check buys);
-///   * `Drag` is a plain FIELD: it is NAMED (a declaration may order it) but has no channel, so nothing can be
-///     observed on it -- and the check says nothing about it, rather than guessing;
-///   * `Steps` is not named at all: a test counter, deliberately outside the conflict model.
+/// Every field that a declaration may order is NAMED with `MAHO_FIELD` (name + storage, nothing else). `Steps` is
+/// not named at all: a test counter, deliberately outside the conflict model.
 struct FLight : ISwarm
 {
-	MAHO_PROPERTY(float, Position);
-	MAHO_PROPERTY(float, Velocity);
-
-	/** A named but UNOBSERVED field: declarable, written directly. */
+	MAHO_FIELD(float, Position);
+	MAHO_FIELD(float, Velocity);
 	MAHO_FIELD(float, Drag) = 1.0f;
 
 	/** How many times this light ran (a test counter, not model state). */
@@ -80,9 +73,7 @@ MAHO_DECLARE_FUNCTION_BINDING(FIntegrate, &Integrate,
 /// @param Dt The frame's delta time.
 void FLight::Swarm(float Dt)
 {
-	// The MODE is spelled at the use site: `MAHO_WRITE`/`MAHO_READ` are the markers a scanner (or a reviewer)
-	// can see, and `MAHO_WRITE` on a const object simply does not compile.
-	Integrate(MAHO_WRITE(Position), MAHO_READ(Velocity), Dt * Drag);
+	Integrate(Position, Velocity, Dt * Drag);
 	++Steps;
 }
 
@@ -110,21 +101,17 @@ MAHO_DECLARE_FUNCTION_BINDING(FLightSwarm, static_cast<void (FLight::*)(float)>(
 MAHO_DECLARE_FUNCTION_BINDING(FLightSwarmTimes, static_cast<void (FLight::*)(float, int)>(&FLight::Swarm),
 	MAHO_ACCESS_INCLUDE(FLightSwarm));
 
-// ── (4) the SAME declaration, as a scanner would WRITE IT ────────────────────────────────────────────────
-//
-// A tool cannot paste `FLight::PositionRegion` (it would have to know the naming rule); what it CAN do is copy
-// the member expression it read from the body -- `MAHO_WRITE(Position)` inside `FLight::Swarm` -- into
-// `decltype(...)::FRegion`. That names exactly the same region, needs no namespace and no type inference, and
-// the access control of `decltype` is why a property must be PUBLIC (see `MAHO_PROPERTY`).
+// ── (4) the SAME declaration, as a GENERATOR would WRITE IT ───────────────────────────────────────────────
 //
 // It is the SAME macro as the hand-written one (a declaration is always anchored to a callable -- there is no
-// bare list form any more): only the fragments were derived instead of typed.
+// bare list form any more): only the fragments were produced by a tool instead of typed. A generator that reads
+// `FLight::Swarm`'s body emits the region types verbatim (`<Owner>::<Name>Region`).
 //
-// This block is the observed-and-verified shape of a GENERATED declaration (see test B38): it must describe the
-// same memory as the binding above, or the generator is wrong.
+// This block is what test B38 compares against the hand-written binding: it must describe the same memory, or
+// the generator is wrong.
 MAHO_DECLARE_FUNCTION_BINDING(FLightSwarmScanned, static_cast<void (FLight::*)(float)>(&FLight::Swarm),
-	MAHO_MEMORY_ACCESS(decltype(FLight::Position)::FRegion, ::Maho::Core::EMemoryAccess::Write),
-	MAHO_MEMORY_ACCESS(decltype(FLight::Velocity)::FRegion, ::Maho::Core::EMemoryAccess::Read));
+	MAHO_MEMORY_ACCESS(FLight::PositionRegion, ::Maho::Core::EMemoryAccess::Write),
+	MAHO_MEMORY_ACCESS(FLight::VelocityRegion, ::Maho::Core::EMemoryAccess::Read));
 
 }
 }

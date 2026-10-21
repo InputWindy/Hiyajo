@@ -10,7 +10,7 @@
 ///     (`MAHO_DECLARE_FUNCTION_BINDING`). It is the ONLY source of the graph's edges: an edge can come from
 ///     nowhere else, which is why a declaration has to be complete;
 ///   * **the verdict** -- a Debug-only observation of what the closure actually touched, compared with the claim
-///     (`FAccessObservation`, installed in the closure `Node` builds). Diagnostics, never scheduling.
+///     -- not built yet (design D29): the closure runs the callable and nothing else.
 ///
 /// ## The one declaration syntax (settled)
 ///
@@ -268,18 +268,10 @@ public:
 #if MAHO_DO_CHECK
 		// The DECLARATION's own name: what a dump or a stall report calls this node.
 		Out.DebugKey = TAccesses::TagName;
-		// Is the declaration honest? The handle accesses the body makes are observed here and compared with what
-		// the metadata declared -- both directions, once each. Diagnostics only: the derivation is the submit's.
-		Out.Body = [&Owner, &Args...]()
-		{
-			::Maho::Core::FAccessObservation Scope;
-			DeclareAll(Scope, typename TAccesses::List{});
-			(Owner.*FFunction)(Args...);
-			Scope.Report(TAccesses::TagName);
-		};
-#else
-		Out.Body = [&Owner, &Args...]() { (Owner.*FFunction)(Args...); };
 #endif
+		// By reference, both: the contexts belong to the caller. A pack capture, so a signature of any arity
+		// forwards to the one call the declaration pinned.
+		Out.Body = [&Owner, &Args...]() { (Owner.*FFunction)(Args...); };
 		return Out;
 	}
 
@@ -303,20 +295,6 @@ public:
 	{
 		return Derive(*static_cast<FMemoryAccessLedger*>(User), Key, Frame, Instance);
 	}
-
-private:
-#if MAHO_DO_CHECK
-	/// @brief Feeds a declaration's type list into an observation scope (Debug only: it is how the honesty
-	///        check knows what the declaration PROMISED).
-	/// @tparam TDeclared The declared access types.
-	/// @param Scope The node's scope.
-	template <typename... TDeclared>
-	static void DeclareAll(::Maho::Core::FAccessObservation& Scope, TTypeList<TDeclared...>)
-	{
-		(Scope.Declare(::Maho::Core::RegionToken<typename TDeclared::FRegion>(),
-			::Maho::Core::RegionName<typename TDeclared::FRegion>(), TDeclared::Mode), ...);
-	}
-#endif
 };
 
 /// @brief Declares what a CALLABLE touches -- the one syntax for all three kinds of "function", because all three

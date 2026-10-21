@@ -54,7 +54,7 @@
 /// name trait a resource is identified by), `Engine/StageMetadata.h` (`EResourceAccess`, the ordering
 /// trait and `MAHO_DECLARE_RESOURCE_ORDERING`, the `ICreate/IDestroy/IRead/IWrite` capability markers, and
 /// the `(frame, stage) -> accesses` table a declaration registers into), `Engine/StageAccess.h` plus the
-/// `MAHO_ACCESS_*` / `MAHO_READ`-style vocabulary a declaration site is written with, and
+/// `MAHO_ACCESS_*` vocabulary a declaration site is written with, and
 /// `Engine/DerivedEdges.*` -- the rules that turn accesses into edges.
 ///
 /// This header deliberately names NONE of that, for two independent reasons:
