@@ -171,7 +171,7 @@ struct FObservedAccess
 ///        declared. Diagnostics only -- it never feeds the derivation (that happens at submit) and it is not
 ///        built at all where `MAHO_DO_CHECK` is off.
 ///
-/// A node wraps its body in one of these (see `TTaskBinding::Node`); the per-instance region handles inside the
+/// A node wraps its body in one of these (see `TFunctionBinding::Node`); the per-instance region handles inside the
 /// body report into it through `ObserveAccess`. It then reports BOTH directions, because both are bugs:
 ///
 ///   * an access nobody declared      -> the edge the derivation needed is missing (a race);
@@ -547,7 +547,7 @@ using TWriteAccess = TAccess<TRegion, EMemoryAccess::Write>;
 /// @brief Pulls ANOTHER declaration's accesses into this one: a type-list splice, so it is transitive, free,
 ///        and a label that was never declared does not compile.
 ///
-/// It takes a DECLARATION (`MAHO_DECLARE_ACCESSES`), and also a BINDING (`MAHO_DECLARE_TASK_BINDING`): a binding
+/// It takes a DECLARATION (`MAHO_DECLARE_ACCESSES`), and also a BINDING (`MAHO_DECLARE_FUNCTION_BINDING`): a binding
 /// exposes its `List`, so `MAHO_ACCESS_INCLUDE(FLightSwarm)` reads as "this node touches everything that node
 /// touches" -- the ordinary case for an implementation that runs another one.
 /// @param TDecl The declaration (or binding) to include.
@@ -608,31 +608,6 @@ struct FDeclaredAccess
 	struct TDecl                                                                                        \
 	{                                                                                                   \
 		MAHO_ACCESS_MEMBERS(TDecl, __VA_ARGS__);                                                        \
-	}
-
-/// @brief Declares a PLAIN FUNCTION's accesses AND binds them to that function -- the counterpart of
-///        `MAHO_DECLARE_TASK_BINDING`, for a callee that is not a task (no owner, no shape).
-///
-/// `MAHO_DECLARE_ACCESSES` alone is only a CONVENTION: a name that happens to describe a function. This one
-/// stores the function itself, so name and callee cannot drift:
-///
-///   * a typo, a deleted function, or an overload set is a compile error HERE (an overload needs an explicit
-///     `static_cast<...>`, which pins WHICH signature these accesses belong to);
-///   * the same type is a declaration like any other -- `MAHO_ACCESS_INCLUDE(FApplyDrag)` inherits it, so a task
-///     that calls the function declares "what the function touches" without repeating the fragments;
-///   * a scanner can cross-check the callee it sees at a call site against `FIntegrate::FFunction`.
-///
-/// Invoke it in the function's own namespace (it defines a struct), after the function is declared.
-/// @param TDecl The declaration's name (what a caller includes / names).
-/// @param Function The function it describes (`&FThing::Apply`, or a cast for an overload).
-/// @param ... The fragments: `MAHO_ACCESS_*` / `MAHO_ACCESS_INCLUDE` / `MAHO_ACCESS_NONE`.
-#define MAHO_DECLARE_FUNCTION_BINDING(TDecl, Function, ...)                                             \
-	struct TDecl                                                                                        \
-	{                                                                                                   \
-		MAHO_ACCESS_MEMBERS(TDecl, __VA_ARGS__);                                                        \
-                                                                                                        \
-		/** @brief The function these accesses belong to (a typo or an ambiguous overload fails HERE). */ \
-		static constexpr auto FFunction = (Function);                                                    \
 	}
 
 /// @brief Files one declaration's rows into the metadata store (called by `MAHO_DECLARE_ACCESSES`).

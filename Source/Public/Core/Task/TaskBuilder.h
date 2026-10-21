@@ -124,7 +124,7 @@ inline void MixKey(FTaskKey& Key, std::uint64_t Value) noexcept
 /// two objects in one frame by construction. The price is written down where it must be: an owner's identity
 /// IS its address, so an object must not be RELOCATED while it has nodes in flight (being destroyed already
 /// may not happen), and a key can be recomputed from the object, never from metadata alone.
-/// @param StaticKey The recording's frame-free half (see `TTaskBinding::StaticKey`).
+/// @param StaticKey The recording's frame-free half (see `TFunctionBinding::StaticKey`).
 /// @param Instance The object the node runs on (null for a node with no instance).
 /// @param Frame The frame the node belongs to.
 /// @return The key.

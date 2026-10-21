@@ -94,13 +94,16 @@ void FLight::Swarm(float Dt, int Times)
 
 // The task's own accesses are exactly the function's: the function DECLARED them, so the binding INHERITS that
 // declaration instead of repeating the fragments -- the same line that keeps them from drifting apart.
-MAHO_DECLARE_TASK_BINDING(FLightSwarm, FLight, Swarm, (float),
+//
+// The cast pins WHICH overload: `FLight::Swarm` is an overload set (one member per declared shape), and the
+// pointer type is what says "the `void(float)` one" -- and, at the same time, that its owner is `FLight`.
+MAHO_DECLARE_FUNCTION_BINDING(FLightSwarm, static_cast<void (FLight::*)(float)>(&FLight::Swarm),
 	MAHO_ACCESS_INCLUDE(FIntegrate));
 
-// The SECOND shape of the SAME method is a different node TYPE (its own binding, its own key). Its accesses are
-// the same as the first one's, so it INHERITS them from that binding instead of repeating them -- a binding
+// The SECOND shape of the SAME method is a different node KIND (its own declaration, its own key). Its accesses
+// are the same as the first one's, so it INHERITS them from that binding instead of repeating them -- a binding
 // exposes its `List`, exactly like a declaration does.
-MAHO_DECLARE_TASK_BINDING(FLightSwarmTimes, FLight, Swarm, (float, int),
+MAHO_DECLARE_FUNCTION_BINDING(FLightSwarmTimes, static_cast<void (FLight::*)(float, int)>(&FLight::Swarm),
 	MAHO_ACCESS_INCLUDE(FLightSwarm));
 
 // ── (4) the SAME declaration, as a scanner would WRITE IT ────────────────────────────────────────────────

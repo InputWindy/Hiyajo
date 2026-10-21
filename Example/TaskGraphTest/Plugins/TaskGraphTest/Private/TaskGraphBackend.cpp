@@ -162,9 +162,11 @@ namespace TaskGraphTest
 	};
 }
 
-MAHO_DECLARE_TASK_BINDING(FIntTickNode, TaskGraphTest::FIntTickOwner, Tick, (int&),
+MAHO_DECLARE_FUNCTION_BINDING(FIntTickNode,
+	static_cast<void (TaskGraphTest::FIntTickOwner::*)(int&)>(&TaskGraphTest::FIntTickOwner::Tick),
 	MAHO_MEMORY_ACCESS_WRITE(TaskGraphTest::FB16Buffer));
-MAHO_DECLARE_TASK_BINDING(FOtherTickNode, TaskGraphTest::FOtherTickOwner, Tick, (int&),
+MAHO_DECLARE_FUNCTION_BINDING(FOtherTickNode,
+	static_cast<void (TaskGraphTest::FOtherTickOwner::*)(int&)>(&TaskGraphTest::FOtherTickOwner::Tick),
 	MAHO_MEMORY_ACCESS_WRITE(TaskGraphTest::FB16Buffer));
 
 namespace
@@ -483,7 +485,6 @@ int RunTaskGraphBackendTest()
 	using Core::FTaskSupplies;
 	using Core::TTaskBatch;
 	using Core::RunTask;
-	using Core::TTaskBinding;
 	using TaskGraphTest::FFakeFrame;
 
 	// The pool-locking probe (see `RunPoolStress`): off unless asked for, and BEFORE the suite, so a hang in
@@ -1190,9 +1191,9 @@ int RunTaskGraphBackendTest()
 					Check("B17 a binding's row is the row it declared, region and mode intact",
 						Name == "TaskGraphTest::FB16BufferRegion" && Mode == Core::EMemoryAccess::Write);
 				});
-			Check("B17 ... and its name is owner|method|signature",
+			Check("B17 ... and its name is the declaration's own",
 				DeclaredForBinding == 1
-					&& FTickRow::TagName == std::string("TaskGraphTest::FIntTickOwner|Tick|(int&)"));
+					&& FTickRow::TagName == std::string("FIntTickNode"));
 
 			// A binding is also the handle the ledger is fed with -- and the binding is what says WHICH memory
 			// the call touches, so a builder derives an edge from the binding it is about to run.
@@ -2021,15 +2022,14 @@ int RunTaskGraphBackendTest()
 				Rows == 2 && bWrotePosition && bReadVelocity);
 
 			// B38b: `MAHO_ACCESS_INCLUDE(FLightSwarm)` -- a BINDING included like a declaration (it exposes its
-			// `List`). `FLightSwarmTimes` therefore touches exactly the same memory, and its own row name is
-			// still its own (`owner|method|(float, int)`).
+			// `List`). `FLightSwarmTimes` therefore touches exactly the same memory, and its own name is still
+			// its own.
 			std::size_t Inherited = 0;
 			ForEachDeclaredAccess<Maho::DemoLayer::FLightSwarmTimes>(
 				[&](std::string_view, Core::EMemoryAccess) { ++Inherited; });
-						Check("B38b a binding can be INCLUDED: the accesses are inherited, the name is its own",
+			Check("B38b a binding can be INCLUDED: the accesses are inherited, the name is its own",
 				Inherited == 2
-					&& Maho::DemoLayer::FLightSwarmTimes::TagName
-						== std::string_view("FLight|Swarm|(float, int)"));
+					&& Maho::DemoLayer::FLightSwarmTimes::TagName == std::string_view("FLightSwarmTimes"));
 		}
 
 		// B42: `MAHO_DECLARE_FUNCTION_BINDING` -- a PLAIN function's accesses, BOUND to the function itself (the

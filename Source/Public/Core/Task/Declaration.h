@@ -10,7 +10,7 @@
 ///   |---|---|
 ///   | a task interface (`MAHO_BEGIN_DECLARE_TASK`, one pure virtual per shape) | `Core/Task/TaskDeclaration.h` |
 ///   | a region / a property / an access fragment (`MAHO_PROPERTY`, `MAHO_MEMORY_ACCESS_*`) | `Core/Task/Region.h` |
-///   | a node kind (`MAHO_DECLARE_TASK_BINDING`, `TTaskBinding`) | `Core/Task/TaskBinding.h` |
+///   | a node kind (`MAHO_DECLARE_FUNCTION_BINDING`, any callable) | `Core/Task/TaskBinding.h` |
 ///   | a supply (`TTaskBatch`) | `Core/Task/TaskBinding.h` |
 ///   | what a declared task is MADE OF (`TTaskSignature`, `RunTask`) | `Core/Task/Task.h` |
 ///
@@ -78,7 +78,7 @@ concept CTaskRunnable = requires(TOwner& Owner, TArgs&... Args)
 /// @brief Whether a type is the ACCESS DECLARATION a node kind carries: a type list of `(region, mode)` pairs,
 ///        plus the readable name a dump and the honesty check print.
 ///
-/// What `MAHO_DECLARE_TASK_BINDING` emits as `<Name>Accesses`. There is no "undeclared" variant: a node kind
+/// What `MAHO_DECLARE_FUNCTION_BINDING` emits as `<Name>Accesses`. There is no "undeclared" variant: a node kind
 /// always carries one (an empty list is `MAHO_ACCESS_NONE`, which is how a node that touches no memory says
 /// so). It is a SHAPE, so the ledger, the binding and the verdict can all name it without agreeing on how it
 /// is written.
@@ -130,23 +130,26 @@ concept CSupplyEntry = requires (const T& Entry, std::size_t Occurrence, const v
 	{ Entry.Apply(Occurrence, Instance) } -> std::same_as<FTaskDesc>;
 };
 
-/// @brief Whether a type can BUILD one node of a binding: `Node(Key, Owner, Contexts...)` exists for exactly the
-///        contexts the binding's shape takes.
+/// @brief Whether a type can BUILD one node: `Node(Key, Owner, Contexts...)` exists for exactly the contexts the
+///        binding's signature takes.
 ///
 /// It is what lets `CBinding` stay a single sentence instead of a pile of member checks: the signature is
-/// decomposed here, so the check is the real call the supply will make.
+/// decomposed here, so the check is the real call the supply will make. The `bOwner` axis is what keeps an
+/// OWNERLESS binding (a free function, which is a declaration and nothing more) out of the owner-check
+/// without forming `void&` anywhere.
 /// @tparam TBinding The candidate binding.
-/// @tparam TSignature Its shape's signature.
-template <typename TBinding, typename TSignature>
+/// @tparam TSignature Its signature.
+/// @tparam bOwner Whether the binding has an owner at all (`TBinding::bNode`).
+template <typename TBinding, typename TSignature, bool bOwner = TBinding::bNode>
 struct TBuildsNode : std::false_type
 {
 };
 
-/// @brief The one case there is: a shape of N parameters.
+/// @brief The one case there is: a signature of N parameters, on a binding that HAS an owner.
 /// @tparam TBinding The candidate binding.
-/// @tparam TArgs The shape's parameters.
+/// @tparam TArgs The signature's parameters.
 template <typename TBinding, typename... TArgs>
-struct TBuildsNode<TBinding, void(TArgs...)> : std::bool_constant<requires (typename TBinding::FOwner& Owner,
+struct TBuildsNode<TBinding, void(TArgs...), true> : std::bool_constant<requires (typename TBinding::FOwner& Owner,
 	TArgs&... Args)
 {
 	{ TBinding::Node(FTaskKey{}, Owner, Args...) } -> std::same_as<FTaskDesc>;
@@ -154,29 +157,28 @@ struct TBuildsNode<TBinding, void(TArgs...)> : std::bool_constant<requires (type
 {
 };
 
-/// @brief The BINDING PROTOCOL -- what a node kind is, stated once, for whoever wants to name one.
+/// @brief The BINDING PROTOCOL -- what a declared node kind is, stated once, for whoever wants to name one.
 ///
-/// It is deliberately assembled from the two layers it must satisfy rather than listed member by member:
+/// It is deliberately assembled from the pieces a binding must already have:
 ///
 ///   * `CRecordable` -- the recording protocol (the static key half, the type token, the derivation);
-///   * the INSTANCE face -- `FOwner` and the shape (`FShape::FSignature`), which is what a supply needs to know
-///     to hand over objects and contexts, and to rebuild the call (`Node`).
+///   * `FSignature` -- what a supply needs to hand over contexts and to rebuild the call;
+///   * `bNode` -- whether the anchor has an OWNER at all (`false` for a free function, which is a declaration
+///     and nothing more: there is no instance to run it on);
+///   * `Node` -- the closure, called with exactly the contexts of `FSignature`.
 ///
-/// `TTaskBinding` (and so `MAHO_DECLARE_TASK_BINDING`) is ONE implementation. A second one -- a hand-written node
-/// kind, or a test double -- is a first-class citizen as long as it satisfies this. Everything that consumes a
-/// node kind is constrained by THIS and not by the class.
+/// One implementation is what `MAHO_DECLARE_FUNCTION_BINDING` emits. A hand-written one is a first-class citizen
+/// as long as it satisfies this. Everything that consumes a node kind is constrained by THIS, not by the class.
 ///
-/// A node kind ALWAYS carries an access declaration in this layer: `TTaskBinding` takes it as a template
-/// parameter and is constrained by `CAccessDeclaration`, so "declared vs undeclared" is not a state that can be
-/// written -- a node that touches no memory says so with `MAHO_ACCESS_NONE` (an empty list).
+/// A node kind ALWAYS carries an access declaration: that is `CAccessDeclaration`, a separate requirement, made
+/// where the declaration is written -- a node that touches no memory says so with `MAHO_ACCESS_NONE`.
 /// @tparam T The candidate.
 template <typename T>
 concept CBinding = CRecordable<T> && requires
 {
-	typename T::FOwner;
-	typename T::FShape;
-	typename T::FShape::FSignature;
-	requires TBuildsNode<T, typename T::FShape::FSignature>::value;
+	typename T::FSignature;
+	requires T::bNode;
+	requires TBuildsNode<T, typename T::FSignature>::value;
 };
 
 }

@@ -197,7 +197,7 @@ template <typename TTaskType>
 ///        `(FContext&, float)`: the parentheses are what keeps a comma out of the macro's argument list
 ///        (see `TTaskSignature`), and the same rule then holds for one parameter and for several.
 /// @note A shape declares NO accesses: what memory a node touches belongs to the IMPLEMENTATION, so it is the
-///       BINDING (owner + task + shape) that declares it -- see `MAHO_DECLARE_TASK_BINDING`.
+///       BINDING (an anchor) that declares it -- see `MAHO_DECLARE_FUNCTION_BINDING`.
 #define MAHO_DECLARE_TASK_METHOD_OVERRIDE(Method, Signature)                                             \
 	/** @brief This shape, as the interface an owner implements: the declared parameter list, pure (an     \
 	 *  owner that inherits the task must override every shape it declares, or it stays abstract). */      \

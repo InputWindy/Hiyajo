@@ -1,48 +1,55 @@
 /// @file
-/// @brief The DECLARATION layer: one task (an INTERFACE) paired with one OWNER TYPE, the access declaration that
-///        pair carries, and the supplies it records with.
+/// @brief The DECLARATION layer: a STATIC access declaration anchored to one CALLABLE, plus the supplies that
+///        bind a node kind to real instances.
 ///
-/// This is the top of the three layers -- recording (`Core/Task/TaskBuffer.h`, what a node IS) and submitting
+/// This is the top of the layers -- recording (`Core/Task/TaskBuffer.h`, what a node IS) and submitting
 /// (`Core/Task/TaskDispatch.h`, the frame and the edges) are below it, neither knowing memory exists. What is
 /// added here is the claim/verdict pair:
 ///
-///   * **the claim** -- a `TTypeList` of `(region, mode)` pairs next to the implementation
-///     (`MAHO_DECLARE_TASK_BINDING`), which is what the derivation is computed from;
-///   * **the verdict** -- a Debug-only observation of what the body actually touched, compared with the claim
-///     (`FAccessObservation`, installed in the closure `Node` builds).
+///   * **the claim** -- a `TTypeList` of `(region, mode)` pairs written next to the implementation
+///     (`MAHO_DECLARE_FUNCTION_BINDING`). It is the ONLY source of the graph's edges: an edge can come from
+///     nowhere else, which is why a declaration has to be complete;
+///   * **the verdict** -- a Debug-only observation of what the closure actually touched, compared with the claim
+///     (`FAccessObservation`, installed in the closure `Node` builds). Diagnostics, never scheduling.
 ///
-/// A binding is a NAME, not an object: it holds no state, performs nothing, and is never constructed. What it
-/// is, is the pair "(this task) on (this owner type) and (this shape)", and the statics below are how a recorder
-/// reaches what that pair implies. It is the closest thing here to a Vulkan pipeline + descriptor layout: which
-/// code runs, which contexts it is handed, and how such a node is named.
+/// ## One syntax, three kinds of "function"
+///
+/// A free function, a member function and a task shape are the SAME thing here: a static declaration anchored to
+/// a callee. The pointer supplies two more facts (its class is the OWNER, its parameters are the CONTEXTS), and
+/// nothing else: what a node touches is `MAHO_MEMORY_ACCESS_*`, never the callable.
+///
+///     MAHO_DECLARE_FUNCTION_BINDING(FLightSwarm,                        // <- the node kind's name
+///         static_cast<void (FLight::*)(float)>(&FLight::Swarm),          // <- the anchor (pins the overload)
+///         MAHO_MEMORY_ACCESS_WRITE(FLight::Position),
+///         MAHO_MEMORY_ACCESS_READ(FLight::Velocity));
+///
+/// A binding is a NAME, not an object: it holds no state, performs nothing, and is never constructed. It is the
+/// closest thing here to a Vulkan pipeline + descriptor layout: which code runs, which contexts it is handed,
+/// and how such a node is named.
 ///
 /// The three steps, when a layer drives a node by hand:
 ///
-///     using FBinding = TTaskBinding<FWorld, ITick>;                // this task, on this owner TYPE
-///     using FShape    = ITick::FMethod<void(int&)>;                  // one of its shapes
+///     using FBinding = FLightSwarm;                                  // this node kind
 ///
-///     const FTaskKey Key = FBinding::KeyOf<FShape>(Frame);              // (1) the key
-///     const FTaskEdges Edges
-///         = FBinding::Derive<FShape>(Ledger, Key);                      // (2) the edges, from the shape
-///     Graph.Submit(FBinding::Node<FShape>(Key, World, Delta),
-///         Edges.Predecessors);                                           // (3) the closure, submitted
+///     const FTaskKey Key = FBinding::KeyOf(&Light, Frame);            // (1) the key
+///     const FTaskEdges Edges = FBinding::Derive(Ledger, Key, Frame, &Light);   // (2) the edges
+///     Graph.Submit(FBinding::Node(Key, Light, Dt), Edges.Predecessors);        // (3) the closure
 ///
-/// (A recorder does the same three steps, but splits them: the stable half of the key at record time, the frame,
+/// (A recorder does the same three steps, but splits them: the static half of the key at record time, the frame,
 /// the edges and the supplies at submit -- see `FTaskBuffer`.)
 ///
 /// ## What the binding does NOT decide
 ///
-///   * **what a node IS**. `KeyOf` is a REFERENCE policy (read it below): whether two owners of this type, or
-///     two shapes, are one node or two is the CALLER's answer, and a caller with other rules computes its own
-///     key -- the graph only ever sees the number. The one thing a policy must not do is hand the same key to
-///     two nodes that are in flight together, because that collision is fatal by construction.
-///   * **who owns the contexts**. `Node` captures the owner and the contexts BY REFERENCE: they must outlive
-///     the graph's fence, exactly like any other closure handed to `FTaskGraph` (a context that is copied
-///     would be the wrong default here -- a frame's context holds its own locks and buffers).
+///   * **what a node IS**. `KeyOf` is a REFERENCE policy: whether two instances of this owner type, or two
+///     positions in a recording, are one node or two is the CALLER's answer, and a caller with other rules
+///     computes its own key -- the graph only ever sees the number.
+///   * **who owns the contexts**. `Node` captures the owner and the contexts BY REFERENCE: they must outlive the
+///     graph's fence, exactly like any other closure handed to `FTaskGraph`.
 ///   * **when a generation turns**. The ledger ages itself by the frame every `Record` carries, and the
 ///     dispatcher is what opens a frame: nothing here owns a clock.
 ///   * **where a node is submitted**. There is no `Submit` here on purpose: the caller already holds its
-///     dispatcher, and one line of its own reads better than a policy this layer would have to invent.
+///     dispatcher.
+#pragma once
 #pragma once
 
 
@@ -66,262 +73,6 @@ namespace Maho
 namespace Core
 {
 
-/// @brief Declares ONE node kind: "the `<Signature>` version of `<Method>`, on `<Owner>`, touches THIS" --
-///        checked where it is written, filed as one metadata row, and giving the linker nothing to look up.
-///
-/// This is where access control is declared, because this is where the implementing function is known: a shape
-/// alone (`void(int&)`) may be implemented by many owners that touch completely different memory.
-///
-/// It is also where the node kind gets its NAME, so nothing else has to be written: `Name` is the type a
-/// recorder names (`Buffer.Record<FWorldTick>()`), and it is spelled here once rather than derived -- one owner
-/// may bind several shapes of one method, and only the author knows which is which.
-///
-///     MAHO_DECLARE_TASK_BINDING(FWorldTick, FWorld, Tick, (FEntity&, int&),
-///         MAHO_MEMORY_ACCESS_WRITE(FEntity::Position),       // the memory; the macro appends `Region`
-///         MAHO_MEMORY_ACCESS_READ(FEntity::Scale));
-///     // -> using FWorldTick = TTaskBinding<FWorld, ITick, ITick::FMethod<void(FEntity&, int&)>, FWorldTickAccesses>;
-///     //    + the nested FWorldTickAccesses type that carries the two accesses
-///
-/// Write it anywhere a namespace-scope declaration may go -- next to the implementation it describes, in the
-/// OWNER's namespace, is the natural place: the access declaration is a nested TYPE carried as a template
-/// argument, so nothing has to be specialized in `Maho::Core` (which would confine it to `Maho`/global).
-///
-/// The fragments cannot be split across several calls: the declaration IS one type list, and a list cannot be
-/// grown by separate macro invocations.
-/// @param Name The node type's name (what a recorder names and what `Record<T>` takes).
-/// @param Owner The owner type: a namespace-scope type that must INHERIT the task (a task is an interface, and a
-///        binding is an implementation of it).
-/// @param Method The method (its task is derived: `Tick` -> `ITick`).
-/// @param Signature The shape's parameter list, in parentheses.
-/// @param ... Its access fragments (`MAHO_MEMORY_ACCESS_READ/WRITE`/`INCLUDE`/`NONE`).
-#define MAHO_DECLARE_TASK_BINDING(Name, Owner, Method, Signature, ...)                                   \
-	/** @brief What this implementation touches on this shape -- a TYPE, so the binding can carry it. */   \
-	struct Name##Accesses                                                                                \
-	{                                                                                                    \
-		/** @brief The memory (composed by the compiler). */                                             \
-		using List = ::Maho::TCatch<__VA_ARGS__>::Type;                                                  \
-                                                                                                         \
-		/** @brief The readable name (`owner|method|signature`): rows and dumps are keyed by it. */       \
-		inline static const std::string_view TagName = #Owner "|" #Method "|" #Signature;                \
-                                                                                                         \
-		/** @brief Files the diagnostic rows, once, at load time. */                                     \
-		inline static const bool bFiled = ::Maho::Core::RegisterDeclaredAccesses(TagName, List{});        \
-	};                                                                                                   \
-                                                                                                         \
-	static_assert(std::is_base_of_v<MAHO_TASK_NAME(Method), Owner>,                                      \
-		"MAHO_DECLARE_TASK_BINDING: the owner must IMPLEMENT the task's interface (inherit from it)");   \
-                                                                                                         \
-	/** @brief The node TYPE this declaration names (what a recorder records). */                        \
-	using Name = ::Maho::Core::TTaskBinding<Owner, MAHO_TASK_NAME(Method),                               \
-		typename MAHO_TASK_NAME(Method)::template FMethod<void (MAHO_TASK_UNPAREN(Signature))>,           \
-		Name##Accesses>
-
-
-/// @brief The binding: ONE node kind -- a task, ONE of its shapes, and the OWNER TYPE that runs it.
-///
-/// Folding the shape in is what makes a binding a *node kind* rather than a filter: `Buffer.Record<FIntTick>()`
-/// names everything the recorder needs, and a shape that task never declared fails at the ALIAS, not at a call
-/// site. The OWNER is a template parameter and not a value, because it is what makes the node KIND static:
-/// `Run` names `TOwner`'s implementation at compile time, per owner type, with no lookup -- the vtable the
-/// task's interface declares is never consulted to find WHICH node runs, only (at most) to reach the body of
-/// the shape the owner already committed to by inheriting.
-///
-/// It is a NAME, not an object: no state, nothing performed, never constructed. Write it with
-/// `MAHO_DECLARE_TASK_BINDING`, which is also what supplies its access declaration -- a node kind WITHOUT one
-/// does not exist (a node that touches no memory declares `MAHO_ACCESS_NONE`, i.e. an empty list).
-///
-/// ## Its two faces
-///
-///   * **the claim** -- `List` / `TagName` (what the ledger derives from, what a dump prints), and
-///     `Node`, which also installs the Debug verdict;
-///   * **the protocol** -- `Type` / `StaticKey` / `Edges`, the three statics `CRecordable` requires. They are
-///     what makes `FTaskBuffer::Record<TBinding>()` a pure forwarding: the recorder never learns what a
-///     declaration is, and the declaration never learns what a recording is.
-/// @tparam TOwner The owner type whose method the shape is called on.
-/// @tparam TTaskType The task declaration.
-/// @tparam TShape One of that task's declared shapes.
-/// @tparam TAccesses The ACCESS DECLARATION this binding carries (what `MAHO_DECLARE_TASK_BINDING` defines next
-///         to the implementation: `List`, `TagName`, `bFiled`). It is a template PARAMETER rather than a
-///         specialization looked up from here, because that is what lets the declaration live in the owner's
-///         own namespace -- an explicit specialization of a `Maho::Core` template may not (MSVC C2888).
-template <typename TOwner, typename TTaskType, typename TShape, typename TAccesses>
-	requires (CTask<TTaskType> && CTaskShape<TTaskType, TShape> && std::is_base_of_v<TTaskType, TOwner>
-		&& CAccessDeclaration<TAccesses>)
-class TTaskBinding
-{
-public:
-	/// @brief The task this binding runs.
-	using FTask = TTaskType;
-
-	/// @brief The owner type it runs it on.
-	using FOwner = TOwner;
-
-	/// @brief The shape it runs (a node kind's signature).
-	using FShape = TShape;
-
-	/// @brief The ACCESS DECLARATION it carries (`List` / `TagName`) -- what a dump reads.
-	using FAccesses = TAccesses;
-
-	/// @brief Its access LIST, exposed so a binding can be INCLUDED like a declaration:
-	///        `MAHO_ACCESS_INCLUDE(FLightSwarm)` means "this node touches what that node touches".
-	using List = typename TAccesses::List;
-
-	/// @brief The declaration's readable name (see `FAccesses`).
-	inline static const std::string_view TagName = TAccesses::TagName;
-
-	/// @brief Folds one more value into a key (see `MixKey`; kept here so a policy reads as one expression).
-	/// @param Key The key being built (updated in place).
-	/// @param Value The value to fold in.
-	static void Mix(FTaskKey& Key, std::uint64_t Value) noexcept { MixKey(Key, Value); }
-
-	/// @brief The TYPE token: the metadata row of this `(owner, task, shape)` -- what a template record names.
-	///
-	/// It is the first term of `StaticKey` too, so "which type" and "which key" cannot drift apart; and it is a
-	/// process-unique row address, so a recording made in one module names the same type in another.
-	/// @return The token (never dereferenced, only compared).
-	[[nodiscard]] static const void* TypeToken() noexcept
-	{
-		return ::Maho::TypeToken<TTaskBinding<TOwner, TTaskType, TShape, TAccesses>>();
-	}
-
-	/// @brief The STATIC half of a node's key: which node KIND, at which POSITION in the recording.
-	///
-	/// This is the whole of what a RECORDING stores, and it is both frame-free and INSTANCE-free -- which is
-	/// exactly what makes a recording reusable: the same recorded frame can be submitted in any frame, on any
-	/// instances. The other two terms (the instance and the frame) belong to the submit, and `CombineKey` is
-	/// what puts the three together.
-	///
-	/// Its first term is the BINDING's own token -- the row of `(owner, task, shape)` -- so the owner TYPE is
-	/// inside it already (one task serves any number of owners, and two of them are two node types), and a
-	/// binding nobody declared has no token at all: it cannot even be named.
-	/// @param Sub The POSITION: which node of this kind the recording means (its occurrence, in recorded order).
-	/// @return The static half.
-	[[nodiscard]] static FTaskKey StaticKey(std::uint64_t Sub = 0) noexcept
-	{
-		FTaskKey Key = 0xcbf29ce484222325ull;
-		Mix(Key, reinterpret_cast<std::uintptr_t>(TypeToken()));
-		Mix(Key, Sub);
-		return Key;
-	}
-
-	/// @brief The reference KEY policy, for a caller driving a node BY HAND: the static half, the instance it
-	///        runs on, and the frame -- composed exactly as a submit composes them (`CombineKey`).
-	///
-	/// It has to be this composition and no other: a cross-frame edge is written by NAMING a node's key, and the
-	/// layer writing it may be another layer or another module. Every term is therefore one the layer can
-	/// recompute -- and the instance is the OBJECT, so "recompute" means "hold the object", not "look up a
-	/// number that was handed in somewhere".
-	///
-	/// A caller replacing this policy should keep that property (recomputable by whoever names the node later).
-	/// @param Instance The object the node runs on.
-	/// @param Frame The caller's absolute frame number.
-	/// @param Sub The POSITION (which node of this kind; a hand-driven node is usually the only one).
-	/// @return The key.
-	[[nodiscard]] static FTaskKey KeyOf(const void* Instance, std::uint64_t Frame,
-		std::uint64_t Sub = 0) noexcept
-	{
-		return CombineKey(StaticKey(Sub), Instance, Frame);
-	}
-
-	/// @brief Derives this node kind's predecessors from ITS OWN declaration (the binding's, not the shape's:
-	///        two owners implementing one signature may touch different memory).
-	///
-	/// The FRAME is what the ledger ages its state by (it has no clock of its own): anything K frames older is
-	/// provably complete and is dropped as the region is walked.
-	/// @param Ledger The ledger the caller owns and drives.
-	/// @param Key The key being submitted (see `KeyOf`).
-	/// @param Frame The frame that key belongs to.
-	/// @param Instance The instance token (`{Region, Instance}` is what the ledger orders on).
-	/// @return The earlier keys this node must wait for.
-	[[nodiscard]] static FTaskEdges Derive(FMemoryAccessLedger& Ledger, FTaskKey Key,
-		std::uint64_t Frame, const void* Instance)
-	{
-		return Ledger.Record<TAccesses>(Key, Frame, Instance);
-	}
-
-	/// @brief Builds the node: the closure the graph runs, under this key, on this owner, through this shape.
-	///
-	/// The closure captures the owner and the contexts BY REFERENCE (see the file comment), and it runs the
-	/// declared shape -- so `Node` can only be instantiated for contexts that shape accepts.
-	/// @tparam TArgs The contexts of this run (deduced; must match the shape exactly).
-	/// @param Key The key this node is submitted under (see `KeyOf`).
-	/// @param Owner The owner instance to run it on.
-	/// @param Args The contexts of this run.
-	/// @return The description the graph consumes.
-	template <typename... TArgs>
-		requires CTaskRunnable<TTaskType, TOwner, TArgs...>
-	[[nodiscard]] static FTaskDesc Node(FTaskKey Key, TOwner& Owner, TArgs&... Args)
-	{
-		FTaskDesc Out;
-		Out.Key = Key;
-#if MAHO_DO_CHECK
-		// The BINDING's row name (`owner|method|signature`): what a dump or a stall report calls this node.
-		Out.DebugKey = TAccesses::TagName;
-#endif
-		// By reference, both: the contexts belong to the caller (see the file comment). A pack capture, so a
-		// shape of any arity forwards to the same static call the task declares.
-#if MAHO_DO_CHECK
-		// The DECLARATION is honest? The body's handle accesses are observed here and compared with what the
-		// binding declared -- both directions, once each. Diagnostics only: the derivation happened at submit.
-		Out.Body = [&Owner, &Args...]()
-		{
-			::Maho::Core::FAccessObservation Scope;
-			DeclareAll(Scope, typename TAccesses::List{});
-			TTaskType::Run(Owner, Args...);
-			Scope.Report(TAccesses::TagName);
-		};
-#else
-		Out.Body = [&Owner, &Args...]() { TTaskType::Run(Owner, Args...); };
-#endif
-		return Out;
-	}
-
-	// ── the protocol face (`CRecordable`, see `Core/Task/TaskBuffer.h`) ──────────────────────────────────
-	//
-	// Three names, and they are the ONLY thing the recording protocol ever reaches: the buffer stores two of them as
-	// thunks and hands the user object back here. The `void*` is not a gap in the typing -- it is the seam: the
-	// recorder cannot name a ledger, so the layer that CAN casts it back, in one place, here.
-	//
-	// `StaticKey` is the same function the hand-driven `KeyOf` builds on, so the recording's half of a key and a
-	// caller's half can never be two different things.
-
-	/// @brief The TYPE token, as the protocol names it (`CRecordable::Type`).
-	/// @return The token (never dereferenced, only compared).
-	[[nodiscard]] static const void* Type() noexcept { return TypeToken(); }
-
-	/// @brief The edges, as the recording's thunk (`CRecordable::Edges`).
-	///
-	/// `User` is the layer's own object, taken as `void*` and cast back HERE -- the one place in the whole layer
-	/// where the protocol's erase meets the declaration's typing.
-	/// @param User The layer's object (`FMemoryAccessLedger`, in this layer).
-	/// @param Key The key being submitted.
-	/// @param Frame The frame that key belongs to.
-	/// @param Instance The instance token the node runs on.
-	/// @return The earlier keys this node must wait for.
-	[[nodiscard]] static FTaskEdges Edges(void* User, FTaskKey Key, std::uint64_t Frame,
-		const void* Instance)
-	{
-		return Derive(*static_cast<FMemoryAccessLedger*>(User), Key, Frame, Instance);
-	}
-
-private:
-#if MAHO_DO_CHECK
-	/// @brief Feeds a declaration's type list into an observation scope (Debug only: it is how the honesty
-	///        check knows what the binding PROMISED).
-	///
-	/// Every region a declaration names is a PROPERTY's tag (a plain member has no region at all), so every one
-	/// of them can be observed by the handle its body goes through -- nothing here has to be filtered out.
-	/// @tparam TAccesses The declared access types.
-	/// @param Scope The node's scope.
-	template <typename... TAccesses>
-	static void DeclareAll(::Maho::Core::FAccessObservation& Scope, TTypeList<TAccesses...>)
-	{
-		(Scope.Declare(::Maho::Core::RegionToken<typename TAccesses::FRegion>(),
-			::Maho::Core::RegionName<typename TAccesses::FRegion>(), TAccesses::Mode), ...);
-	}
-#endif
-};
-
 /// @brief The context POINTERS of a shape (`void(float)` -> `std::tuple<float*>`): what a supply carries, so a
 ///        context is never copied and never captured by a recording.
 /// @tparam TSignature The shape's signature.
@@ -336,6 +87,268 @@ struct TContextPointers<void(TArgs...)>
 	/// @brief The context pointers, in the shape's order.
 	using FType = std::tuple<std::remove_reference_t<TArgs>*...>;
 };
+
+/// @brief The OWNER and SIGNATURE a callable's type implies -- the two things a node kind needs beyond its
+///        access declaration, read off the pointer so nothing has to be written twice.
+///
+/// Two shapes, and the second is what makes "a member function is a node, a free function is a declaration"
+/// fall out of the type system instead of out of a rule:
+///
+///   * `void (*)(A...)`  -> owner `void` (there is no instance to run it on);
+///   * `void (C::*)(A...)` -> owner `C`.
+/// @tparam TPointer The callable's pointer type.
+template <typename TPointer>
+struct TFunctionPointer;
+
+/// @brief A FREE function: no owner.
+/// @tparam TReturn Its return type (must be `void`).
+/// @tparam TArgs Its contexts, in order.
+template <typename TReturn, typename... TArgs>
+struct TFunctionPointer<TReturn (*)(TArgs...)>
+{
+	/// @brief No owner: a free function can be DECLARED, but not run as a node.
+	using FOwner = void;
+
+	/// @brief Its signature (what a supply checks its contexts against).
+	using FSignature = TReturn(TArgs...);
+};
+
+/// @brief A MEMBER function: its class is the owner.
+/// @tparam TOwner The class the member belongs to.
+/// @tparam TReturn Its return type (must be `void`).
+/// @tparam TArgs Its contexts, in order.
+template <typename TOwner, typename TReturn, typename... TArgs>
+struct TFunctionPointer<TReturn (TOwner::*)(TArgs...)>
+{
+	/// @brief The class the member belongs to -- what a supply hands over as one object.
+	using FOwner = TOwner;
+
+	/// @brief Its signature (what a supply checks its contexts against).
+	using FSignature = TReturn(TArgs...);
+};
+
+/// @brief A const MEMBER function is the same node kind as the non-const one (the owner is handed as a mutable
+///        object either way, so the declaration does not have to care).
+/// @tparam TOwner The class the member belongs to.
+/// @tparam TReturn Its return type (must be `void`).
+/// @tparam TArgs Its contexts, in order.
+template <typename TOwner, typename TReturn, typename... TArgs>
+struct TFunctionPointer<TReturn (TOwner::*)(TArgs...) const> : TFunctionPointer<TReturn (TOwner::*)(TArgs...)>
+{
+};
+
+/// @brief The ANCHOR: a STATIC access declaration attached to one callable.
+///
+///     MAHO_DECLARE_FUNCTION_BINDING(FLightSwarm, static_cast<void (FLight::*)(float)>(&FLight::Swarm),
+///         MAHO_MEMORY_ACCESS_WRITE(FLight::Position),
+///         MAHO_MEMORY_ACCESS_READ(FLight::Velocity));
+///
+/// ## What it is, and what it is NOT
+///
+/// The METADATA is the star: a `TagName` and a `List` of `(region, mode)` pairs, which is the ONLY source of the
+/// graph's edges (an edge can come from nowhere else -- that is why a declaration must be complete). The callable
+/// is an ANCHOR, and it contributes exactly two more things, both read off its pointer type: the OWNER (a member
+/// function's class) and the SIGNATURE (its parameters, i.e. the contexts a run is handed). It does not decide
+/// what is touched: `MAHO_MEMORY_ACCESS_*` does.
+///
+/// A free function has no owner, so `bNode` is false: it can be INCLUDED by a node kind (`MAHO_ACCESS_INCLUDE`)
+/// and it still cannot be recorded -- there is no instance for a per-instance region to be ordered against.
+///
+/// ## The identity token
+///
+/// `Type()` is the address of THIS declaration's metadata row (`TagName`), not a spelling of the C++ type: two
+/// member functions with the same signature are the same type but two node kinds, and a token keyed by the row
+/// cannot confuse them.
+/// @tparam TFunction The callable (a function or member-function pointer).
+/// @tparam TAccesses The access declaration it carries (`List`, `TagName`, `bFiled`).
+template <auto TFunction, typename TAccesses>
+	requires CAccessDeclaration<TAccesses>
+class TFunctionBinding
+{
+public:
+	/// @brief The callable's pointer type (what `TFunctionPointer` reads the owner and signature off).
+	using FPointer = decltype(TFunction);
+
+	/// @brief The owner type, or `void` for a free function.
+	using FOwner = typename TFunctionPointer<FPointer>::FOwner;
+
+	/// @brief The signature (`void(A...)`): the contexts a run is handed.
+	using FSignature = typename TFunctionPointer<FPointer>::FSignature;
+
+	/// @brief The context POINTERS the signature takes (what a supply carries).
+	using FContexts = typename TContextPointers<FSignature>::FType;
+
+	/// @brief The access declaration it carries (`List` / `TagName`) -- what a dump reads.
+	using FAccesses = TAccesses;
+
+	/// @brief Its access LIST, exposed so a binding can be INCLUDED like a declaration:
+	///        `MAHO_ACCESS_INCLUDE(FLightSwarm)` means "this node touches what that node touches".
+	using List = typename TAccesses::List;
+
+	/// @brief The declaration's readable name, and the key its metadata rows are filed under.
+	inline static const std::string_view TagName = TAccesses::TagName;
+
+	/// @brief The callable itself (what `Node` runs; a declaration-only anchor when there is no owner).
+	static constexpr FPointer FFunction = TFunction;
+
+	/// @brief Whether this anchor can be a NODE: only a member function has an instance to run on.
+	static constexpr bool bNode = !std::is_same_v<FOwner, void>;
+
+	/// @brief The TYPE token: the address of this declaration's own metadata row.
+	///
+	/// A row, not a type spelling: `TagName` is unique per declaration, while two member functions with the same
+	/// signature share a C++ type. Process-unique (the store is one object per process), so a declaration made in
+	/// one module names the same node kind in another.
+	/// @return The token (never dereferenced, only compared).
+	[[nodiscard]] static const void* TypeToken() noexcept
+	{
+		return ::Maho::Core::DeclarationToken<TFunctionBinding<TFunction, TAccesses>>();
+	}
+
+	/// @brief The STATIC half of a node's key: which node KIND, at which POSITION in the recording.
+	///
+	/// Frame-free and INSTANCE-free, which is what makes a recording reusable: the same recorded frame can be
+	/// submitted in any frame, on any instance. `CombineKey` puts it together with the other two terms.
+	/// @param Sub The POSITION: which node of this kind the recording means (its occurrence, in recorded order).
+	/// @return The static half.
+	[[nodiscard]] static FTaskKey StaticKey(std::uint64_t Sub = 0) noexcept
+	{
+		FTaskKey Key = 0xcbf29ce484222325ull;
+		MixKey(Key, reinterpret_cast<std::uintptr_t>(TypeToken()));
+		MixKey(Key, Sub);
+		return Key;
+	}
+
+	/// @brief The reference KEY policy, for a caller driving a node BY HAND: the static half, the instance it
+	///        runs on, and the frame -- composed exactly as a submit composes them (`CombineKey`).
+	///
+	/// A cross-frame edge is written by NAMING a node's key, and the layer writing it may be another layer or
+	/// another module, so every term has to be one it can recompute -- the instance being the OBJECT is exactly
+	/// that ("recompute" means "hold the object").
+	/// @param Instance The object the node runs on.
+	/// @param Frame The caller's absolute frame number.
+	/// @param Sub The POSITION (which node of this kind; a hand-driven node is usually the only one).
+	/// @return The key.
+	[[nodiscard]] static FTaskKey KeyOf(const void* Instance, std::uint64_t Frame,
+		std::uint64_t Sub = 0) noexcept
+	{
+		return CombineKey(StaticKey(Sub), Instance, Frame);
+	}
+
+	/// @brief Derives this node kind's predecessors from ITS OWN declaration.
+	///
+	/// The declaration is the only source of edges, which is why the ledger is fed with it here and nowhere else.
+	/// @param Ledger The ledger the caller owns and drives.
+	/// @param Key The key being submitted (see `KeyOf`).
+	/// @param Frame The frame that key belongs to.
+	/// @param Instance The instance token (`{Region, Instance}` is what the ledger orders on).
+	/// @return The earlier keys this node must wait for.
+	[[nodiscard]] static FTaskEdges Derive(FMemoryAccessLedger& Ledger, FTaskKey Key,
+		std::uint64_t Frame, const void* Instance)
+	{
+		return Ledger.Record<TAccesses>(Key, Frame, Instance);
+	}
+
+	/// @brief Builds the node: the closure the graph runs, under this key, on this owner, through this callable.
+	///
+	/// The closure captures the owner and the contexts BY REFERENCE (they belong to the caller), and it runs the
+	/// declared callable -- so `Node` can only be instantiated for contexts the signature accepts.
+	/// @tparam TOwnerRef The owner's reference type (deduced; `FOwner` by the time it compiles).
+	/// @tparam TArgs The contexts of this run (deduced; must match the signature exactly).
+	/// @param Key The key this node is submitted under (see `KeyOf`).
+	/// @param Owner The owner instance to run it on.
+	/// @param Args The contexts of this run.
+	/// @return The description the graph consumes.
+	template <typename TOwnerRef, typename... TArgs>
+		requires (bNode && std::is_same_v<std::remove_cvref_t<TOwnerRef>, FOwner>
+			&& std::is_same_v<std::tuple<TArgs*...>, FContexts>)
+	[[nodiscard]] static FTaskDesc Node(FTaskKey Key, TOwnerRef& Owner, TArgs&... Args)
+	{
+		FTaskDesc Out;
+		Out.Key = Key;
+#if MAHO_DO_CHECK
+		// The DECLARATION's own name: what a dump or a stall report calls this node.
+		Out.DebugKey = TAccesses::TagName;
+		// Is the declaration honest? The handle accesses the body makes are observed here and compared with what
+		// the metadata declared -- both directions, once each. Diagnostics only: the derivation is the submit's.
+		Out.Body = [&Owner, &Args...]()
+		{
+			::Maho::Core::FAccessObservation Scope;
+			DeclareAll(Scope, typename TAccesses::List{});
+			(Owner.*FFunction)(Args...);
+			Scope.Report(TAccesses::TagName);
+		};
+#else
+		Out.Body = [&Owner, &Args...]() { (Owner.*FFunction)(Args...); };
+#endif
+		return Out;
+	}
+
+	// ── the protocol face (`CRecordable`, see `Core/Task/TaskBuffer.h`) ──────────────────────────────────
+	//
+	// Three names, and they are the ONLY thing the recording protocol ever reaches. The `void*` is the seam: the
+	// recorder cannot name a ledger, so this layer casts it back, in one place, in `Edges`.
+
+	/// @brief The TYPE token, as the protocol names it (`CRecordable::Type`).
+	/// @return The token (never dereferenced, only compared).
+	[[nodiscard]] static const void* Type() noexcept { return TypeToken(); }
+
+	/// @brief The edges, as the recording's thunk (`CRecordable::Edges`).
+	/// @param User The layer's object (`FMemoryAccessLedger`, in this layer).
+	/// @param Key The key being submitted.
+	/// @param Frame The frame that key belongs to.
+	/// @param Instance The instance token the node runs on.
+	/// @return The earlier keys this node must wait for.
+	[[nodiscard]] static FTaskEdges Edges(void* User, FTaskKey Key, std::uint64_t Frame,
+		const void* Instance)
+	{
+		return Derive(*static_cast<FMemoryAccessLedger*>(User), Key, Frame, Instance);
+	}
+
+private:
+#if MAHO_DO_CHECK
+	/// @brief Feeds a declaration's type list into an observation scope (Debug only: it is how the honesty
+	///        check knows what the declaration PROMISED).
+	/// @tparam TDeclared The declared access types.
+	/// @param Scope The node's scope.
+	template <typename... TDeclared>
+	static void DeclareAll(::Maho::Core::FAccessObservation& Scope, TTypeList<TDeclared...>)
+	{
+		(Scope.Declare(::Maho::Core::RegionToken<typename TDeclared::FRegion>(),
+			::Maho::Core::RegionName<typename TDeclared::FRegion>(), TDeclared::Mode), ...);
+	}
+#endif
+};
+
+/// @brief Declares what a CALLABLE touches -- the one syntax for all three kinds of "function", because all three
+///        are the same thing: a static access declaration anchored to a callee.
+///
+///     // a FREE function: a declaration (includable), not a node (no instance to run on)
+///     inline void Integrate(float& P, const float& V, float Dt) { P += V * Dt; }
+///     MAHO_DECLARE_FUNCTION_BINDING(FIntegrate, &Integrate,
+///         MAHO_MEMORY_ACCESS_WRITE(FLight::Position),
+///         MAHO_MEMORY_ACCESS_READ(FLight::Velocity));
+///
+///     // a MEMBER function -- including a task shape's implementation: a node kind
+///     MAHO_DECLARE_FUNCTION_BINDING(FLightSwarm,
+///         static_cast<void (FLight::*)(float)>(&FLight::Swarm),
+///         MAHO_MEMORY_ACCESS_WRITE(FLight::Position));
+///
+/// The cast pins WHICH overload (that is what a task's shape name used to do), and it is checked where it is
+/// written: a typo, an ambiguous overload or a deleted function fails at the declaration.
+///
+/// What the macro emits: the accesses type (the metadata: `List` + `TagName` + the filed rows) and the anchor
+/// (`using Name = TFunctionBinding<...>`). `Name` is what `Record<Name>()` and `TTaskBatch<Name>{...}` take, and
+/// what `MAHO_ACCESS_INCLUDE(Name)` includes.
+/// @param Name The node kind's name (its metadata rows are keyed by it, so it must be unique).
+/// @param Function The callable (`&FreeFunction`, or a cast member pointer to pin the overload).
+/// @param ... Its access fragments (`MAHO_MEMORY_ACCESS_READ/WRITE`/`INCLUDE`/`NONE`).
+#define MAHO_DECLARE_FUNCTION_BINDING(Name, Function, ...)                                              \
+	struct Name##Accesses                                                                                \
+	{                                                                                                    \
+		MAHO_ACCESS_MEMBERS(Name, __VA_ARGS__);                                                          \
+	};                                                                                                   \
+	using Name = ::Maho::Core::TFunctionBinding<(Function), Name##Accesses>
 
 /// @brief A SUPPLY: the instances and contexts ONE node kind runs on -- what a template recording is submitted
 ///        with. Capacity 1 is the ordinary single-node entry; a span is a run (the count only the data knows).
@@ -376,7 +389,7 @@ public:
 	using FOwner = typename TBinding::FOwner;
 
 	/// @brief The context pointers the shape takes.
-	using FContexts = typename TContextPointers<typename TBinding::FShape::FSignature>::FType;
+	using FContexts = typename TContextPointers<typename TBinding::FSignature>::FType;
 
 	/// @brief A run of instances, all sharing the contexts (one node each).
 	/// @tparam TArgs The contexts (must be exactly the shape's parameters).
