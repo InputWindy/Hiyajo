@@ -109,12 +109,12 @@ concept CHasDeclaredAccesses = requires { typename TDecl::List; };
 /// hand it back to the same type that asked for it.
 /// @tparam T The candidate (a binding, in the declaration layer).
 template <typename T>
-concept CRecordable = requires (void* User, FTaskKey Key, std::uint64_t Frame, const void* Instance,
+concept CRecordable = requires (void* User, FTaskKey Key, std::uint64_t Frame, const FInstanceSet& Instances,
 	std::uint64_t Sub)
 {
 	{ T::StaticKey(Sub) } -> std::same_as<FTaskKey>;
 	{ T::Type() } -> std::same_as<const void*>;
-	{ T::Edges(User, Key, Frame, Instance) } -> std::same_as<FTaskEdges>;
+	{ T::Edges(User, Key, Frame, Instances) } -> std::same_as<FTaskEdges>;
 };
 
 /// @brief What a SUPPLY ENTRY promises: a type, a capacity, and a way to build one node of it.
@@ -123,11 +123,11 @@ concept CRecordable = requires (void* User, FTaskKey Key, std::uint64_t Frame, c
 /// recorded order, until its capacity runs out. A "single node" entry is capacity 1 -- not a second kind.
 /// @tparam T The candidate entry type.
 template <typename T>
-concept CSupplyEntry = requires (const T& Entry, std::size_t Occurrence, const void*& Instance)
+concept CSupplyEntry = requires (const T& Entry, std::size_t Occurrence, FInstanceSet& Instances)
 {
 	{ T::Type() } -> std::same_as<const void*>;
 	{ Entry.Capacity() } -> std::convertible_to<std::size_t>;
-	{ Entry.Apply(Occurrence, Instance) } -> std::same_as<FTaskDesc>;
+	{ Entry.Apply(Occurrence, Instances) } -> std::same_as<FTaskDesc>;
 };
 
 /// @brief Whether a type can BUILD one node: `Node(Key, Owner, Contexts...)` exists for exactly the contexts the

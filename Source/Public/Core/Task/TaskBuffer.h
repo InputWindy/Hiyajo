@@ -71,7 +71,7 @@ struct FRecord
 	FTaskKey (*StaticKeyOf)(std::uint64_t Sub) = nullptr;
 
 	/// @brief How to derive its edges -- `T::Edges`, bound to the layer's user object at submit.
-	FTaskEdges (*Edges)(void* User, FTaskKey Key, std::uint64_t Frame, const void* Instance) = nullptr;
+	FTaskEdges (*Edges)(void* User, FTaskKey Key, std::uint64_t Frame, const FInstanceSet& Instances) = nullptr;
 };
 
 /// @brief One supply, erased: what a run of recorded nodes of ONE type runs on.
@@ -87,7 +87,7 @@ struct FTaskSupply
 	std::size_t Capacity = 1;
 
 	/// @brief Builds the n-th node it describes (and reports the instance it runs on).
-	FTaskDesc (*Apply)(const void* Args, std::size_t Occurrence, const void*& Instance) = nullptr;
+	FTaskDesc (*Apply)(const void* Args, std::size_t Occurrence, FInstanceSet& Instances) = nullptr;
 };
 
 /// @brief Applies an erased supply (the thunk `MakeSupply` fills in).
@@ -97,9 +97,9 @@ struct FTaskSupply
 /// @param Instance Filled with the instance token.
 /// @return The node.
 template <typename TEntry>
-[[nodiscard]] FTaskDesc ApplySupply(const void* Args, std::size_t Occurrence, const void*& Instance)
+[[nodiscard]] FTaskDesc ApplySupply(const void* Args, std::size_t Occurrence, FInstanceSet& Instances)
 {
-	return static_cast<const TEntry*>(Args)->Apply(Occurrence, Instance);
+	return static_cast<const TEntry*>(Args)->Apply(Occurrence, Instances);
 }
 
 /// @brief Erases one supply (the one place its type is known).

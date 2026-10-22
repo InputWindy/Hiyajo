@@ -14,7 +14,7 @@
 ///
 ///   * **protocol / vocabulary** (no macro): `CRegion`, `TRegionName`, `RegionName`, `RegionToken`,
 ///     `FRegionTag`, `UsesSpelledName`, `IsPerInstanceRegion`, `TAccess`;
-///   * **syntax** (what a layer WRITES): `MAHO_DECLARE_REGION`, `MAHO_FIELD`, `MAHO_MEMORY_ACCESS_READ/WRITE`,
+///   * **syntax** (what a layer WRITES): `MAHO_DECLARE_REGION`, `MAHO_FIELD`, `MAHO_MEMORY_ACCESS`,
 ///     `MAHO_ACCESS_INCLUDE`/`NONE`/`MEMBERS`;
 ///   * **identity / rows**: `RegisterDeclaredAccesses`, `DeclarationToken`, `ForEachDeclaredAccess` -- what a
 ///     dump and a token read, never what the derivation goes through.
@@ -32,6 +32,7 @@
 #include <Core/TypeList.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -40,6 +41,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace Maho
@@ -185,11 +187,77 @@ template <CRegion TRegion>
 
 // ── 2. access, as a TYPE ───────────────────────────────────────────────────────────────────────────────
 
-/// @brief One access, as a type: this region, this mode. (A type, so it can live in a type list and be
-///        checked by the compiler -- see the file comment.)
+/// @brief What a region stores (`TRegion::FValue`), or `void` when it declares nothing -- a bare
+///        `MAHO_DECLARE_REGION` tag is only an ordering identity, so it has no value type at all.
+/// @tparam TRegion The region type.
+template <typename TRegion>
+struct TValueOf
+{
+	/// @brief No declared value type.
+	using FType = void;
+};
+
+/// @brief The one case that has one.
+/// @tparam TRegion The region type.
+template <typename TRegion>
+	requires requires { typename TRegion::FValue; }
+struct TValueOf<TRegion>
+{
+	/// @brief What the region declares it stores.
+	using FType = typename TRegion::FValue;
+};
+
+/// @brief Which type the ELEMENTS of a region have (`T[4]`, `std::array<T,N>`, `std::vector<T>`), or `void` when
+///        the region is not a container.
+///
+/// It is read off the region's `FValue`, which `MAHO_FIELD` already declared: the element type never has to be
+/// written twice. `void` is the honest answer for a plain value, and it is what makes `Element` granularity a
+/// compile error on a region that has no elements.
+/// @tparam TValue What the region stores.
+template <typename TValue>
+struct TElementOf
+{
+	/// @brief No element type (not a container).
+	using FType = void;
+};
+
+/// @brief A C array: `T[N]` -> `T`.
+/// @tparam T The element type.
+/// @tparam N The count.
+template <typename T, std::size_t N>
+struct TElementOf<T[N]>
+{
+	/// @brief The element type.
+	using FType = T;
+};
+
+/// @brief A `std::array<T, N>` -> `T`.
+/// @tparam T The element type.
+/// @tparam N The count.
+template <typename T, std::size_t N>
+struct TElementOf<std::array<T, N>>
+{
+	/// @brief The element type.
+	using FType = T;
+};
+
+/// @brief A `std::vector<T>` -> `T`.
+/// @tparam T The element type.
+template <typename T>
+struct TElementOf<std::vector<T>>
+{
+	/// @brief The element type.
+	using FType = T;
+};
+
+/// @brief One access, as a type: this region, this mode, and what the INSTANCE half means for it.
+///
+/// A type, so it can live in a type list and be checked by the compiler. The granularity never changes the
+/// MODE: it only says whether the copy is the object (`Object`) or an element the call passed (`Element`).
 /// @tparam TRegion The region (must be declared).
 /// @tparam TMode Read or write.
-template <typename TRegion, EMemoryAccess TMode>
+/// @tparam TGranularity Which copy this access is about (see `EMemoryGranularity`).
+template <typename TRegion, EMemoryAccess TMode, EMemoryGranularity TGranularity = EMemoryGranularity::Object>
 	requires CRegion<TRegion>
 struct TAccess
 {
@@ -198,15 +266,17 @@ struct TAccess
 
 	/// @brief The mode.
 	static constexpr EMemoryAccess Mode = TMode;
+
+	/// @brief What the instance half means (the object, or an element of it).
+	static constexpr EMemoryGranularity Granularity = TGranularity;
+
+	/// @brief The element type when `Granularity == Element` (`void` otherwise, and for a non-container).
+	using FElement = typename TElementOf<typename TValueOf<TRegion>::FType>::FType;
+
+	static_assert(Granularity == EMemoryGranularity::Object || !std::is_void_v<FElement>,
+		"MAHO_MEMORY_ACCESS: 'Element' granularity needs a region that stores a container (FValue = T[N] / "
+		"std::array<T,N> / std::vector<T>) -- there is no element to tell apart otherwise");
 };
-
-/// @brief One READ access, as a type.
-template <typename TRegion>
-using TReadAccess = TAccess<TRegion, EMemoryAccess::Read>;
-
-/// @brief One WRITE access, as a type.
-template <typename TRegion>
-using TWriteAccess = TAccess<TRegion, EMemoryAccess::Write>;
 
 // ── 3. the declaration ─────────────────────────────────────────────────────────────────────────────────
 
@@ -218,25 +288,21 @@ using TWriteAccess = TAccess<TRegion, EMemoryAccess::Write>;
 /// also be expressible INSIDE another type: a task declares one per overload, in its own body (see
 /// `Core/Task/Task.h`), and an explicit specialization cannot be written there.
 
-/// @brief One access to declare, spelled as a one-element list -- because every fragment of a declaration is
-///        a LIST, and lists compose by concatenation.
+/// @brief ONE access, as a fragment: this MEMORY, this mode, and which COPY of it.
 ///
-/// This is the TYPE-level form: it takes the region type itself. Callers normally write `MAHO_MEMORY_ACCESS_READ` /
-/// `MAHO_MEMORY_ACCESS_WRITE` instead, which take the memory's NAME (`Owner::Position`, `Counter`) and append the
-/// `Region` suffix -- a region is always `<Name>Region`, so the suffix is the macro's business, not the
-/// caller's.
-/// @param TRegion The region type.
-/// @param TMode `EMemoryAccess::Read` or `Write`.
-#define MAHO_MEMORY_ACCESS(TRegion, TMode) ::Maho::TTypeList<::Maho::Core::TAccess<TRegion, TMode>>
-
-/// @brief One READ access, by the memory's NAME (the region is `Name` + `Region`).
-/// @param Name The memory: a property (`Owner::Position`), a global property (`Counter`), or a declared
-///        region's name (`Buffer`, whose type is `BufferRegion`).
-#define MAHO_MEMORY_ACCESS_READ(Name) MAHO_MEMORY_ACCESS(Name##Region, ::Maho::Core::EMemoryAccess::Read)
-
-/// @brief One WRITE access, by the memory's NAME (the region is `Name` + `Region`).
-/// @param Name The memory (see `MAHO_MEMORY_ACCESS_READ` to the region rule).
-#define MAHO_MEMORY_ACCESS_WRITE(Name) MAHO_MEMORY_ACCESS(Name##Region, ::Maho::Core::EMemoryAccess::Write)
+///     MAHO_MEMORY_ACCESS(FLight::Position, Write, Object)     // 每对象一份：写 Position
+///     MAHO_MEMORY_ACCESS(FUploader::Slices, Write, Element)   // 对象内多份：写调用点交进来的那个元素
+///
+/// The name is the MEMORY (`Owner::Member` or a namespace-scope name); the macro appends `Region`, because a
+/// region is always `<Name>Region`. A generated declaration can skip this macro and spell
+/// `TTypeList<TAccess<Region, Mode, Granularity>>` directly -- it produces types, not names.
+/// @param Name The memory (its region type is `Name` + `Region`).
+/// @param Mode `Read` or `Write`.
+/// @param Granularity `Object` (the instance is the object the node runs on) or `Element` (the instance is the
+///        element the call passed, whose type comes from the region's `FValue`).
+#define MAHO_MEMORY_ACCESS(Name, Mode, Granularity)                                                      \
+	::Maho::TTypeList<::Maho::Core::TAccess<Name##Region, ::Maho::Core::EMemoryAccess::Mode,             \
+		::Maho::Core::EMemoryGranularity::Granularity>>
 
 /// @brief Pulls ANOTHER declaration's accesses into this one: a type-list splice, so it is transitive, free,
 ///        and a label that was never declared does not compile.
@@ -246,9 +312,6 @@ using TWriteAccess = TAccess<TRegion, EMemoryAccess::Write>;
 /// touches" -- the ordinary case for an implementation that runs another one.
 /// @param TDecl The declaration (or binding) to include.
 #define MAHO_ACCESS_INCLUDE(TDecl) typename TDecl::List
-
-/// @brief The empty declaration (the way to say "this work touches nothing").
-#define MAHO_ACCESS_NONE ::Maho::TTypeList<>
 
 /// @brief The metadata axis a declaration's rows are filed under.
 inline constexpr std::string_view KTaskAccess = "TaskAccess";
@@ -268,7 +331,7 @@ struct FDeclaredAccess
 ///        declaration can be written inside any type (a task's shape, see `Core/Task/Task.h`) as well as at
 ///        namespace scope (the binding macros apply it there).
 /// @param TDecl The declared name (`#TDecl` is what its metadata rows are keyed by, so it must be unique).
-/// @param ... The fragments: `MAHO_ACCESS_*` / `MAHO_ACCESS_INCLUDE` / `MAHO_ACCESS_NONE`.
+/// @param ... The fragments: `MAHO_MEMORY_ACCESS` / `MAHO_ACCESS_INCLUDE`; empty means "touches nothing".
 #define MAHO_ACCESS_MEMBERS(TDecl, ...) MAHO_ACCESS_MEMBERS_NAMED(#TDecl, __VA_ARGS__)
 
 /// @brief The same members, with the row key given as an EXPRESSION rather than a token to stringize.

@@ -65,8 +65,8 @@ inline void Integrate(float& Position, const float& Velocity, float Dt)
 	Position += Velocity * Dt;
 }
 MAHO_DECLARE_FUNCTION_BINDING(FIntegrate, &Integrate,
-	MAHO_MEMORY_ACCESS_WRITE(FLight::Position),
-	MAHO_MEMORY_ACCESS_READ(FLight::Velocity));
+	MAHO_MEMORY_ACCESS(FLight::Position, Write, Object),
+	MAHO_MEMORY_ACCESS(FLight::Velocity, Read, Object));
 
 /// The definitions can live next to the declaration or out of line -- both are ordinary C++ (`override` stays on
 /// the declaration, never repeated here).
@@ -104,14 +104,13 @@ MAHO_DECLARE_FUNCTION_BINDING(FLightSwarmTimes, static_cast<void (FLight::*)(flo
 // ── (4) the SAME declaration, as a GENERATOR would WRITE IT ───────────────────────────────────────────────
 //
 // It is the SAME macro as the hand-written one (a declaration is always anchored to a callable -- there is no
-// bare list form any more): only the fragments were produced by a tool instead of typed. A generator that reads
-// `FLight::Swarm`'s body emits the region types verbatim (`<Owner>::<Name>Region`).
+// bare list form any more): only the fragments were produced by a tool instead of typed.
 //
 // This block is what test B38 compares against the hand-written binding: it must describe the same memory, or
 // the generator is wrong.
 MAHO_DECLARE_FUNCTION_BINDING(FLightSwarmScanned, static_cast<void (FLight::*)(float)>(&FLight::Swarm),
-	MAHO_MEMORY_ACCESS(FLight::PositionRegion, ::Maho::Core::EMemoryAccess::Write),
-	MAHO_MEMORY_ACCESS(FLight::VelocityRegion, ::Maho::Core::EMemoryAccess::Read));
+	MAHO_MEMORY_ACCESS(FLight::Position, Write, Object),
+	MAHO_MEMORY_ACCESS(FLight::Velocity, Read, Object));
 
 }
 }

@@ -109,16 +109,35 @@ public:
 	/// @tparam TDecl The declaration (must have one -- see `CHasDeclaredAccesses`).
 	/// @param Key Its key (already computed by the caller -- this layer never invents a key).
 	/// @param Frame The frame it belongs to.
+	/// @param Instances Which copy of each region the work touches (the object, plus any element overrides).
+	/// @return The earlier keys it must wait for.
+	template <typename TDecl>
+		requires CHasDeclaredAccesses<TDecl>
+	[[nodiscard]] FTaskEdges Record(FTaskKey Key, std::uint64_t Frame, const FInstanceSet& Instances)
+	{
+		using FDeclaredList = typename TDecl::List;   // the declaration, as the compiler composed it
+		PruneExemptions(Frame);
+		FTaskEdges Result;
+		ApplyAll(Result, Key, Frame, Instances, FDeclaredList{});
+		return Result;
+	}
+
+	/// @brief The same, for the ordinary case: one object is the instance of every per-instance region.
+	///
+	/// What a caller that drives a node BY HAND uses when no region is an `Element`; it is exactly
+	/// `Record(Key, Frame, FInstanceSet{ Instance })`.
+	/// @tparam TDecl The declaration.
+	/// @param Key Its key.
+	/// @param Frame The frame it belongs to.
+	/// @param Instance The object it runs on (null: a region with one copy in total).
 	/// @return The earlier keys it must wait for.
 	template <typename TDecl>
 		requires CHasDeclaredAccesses<TDecl>
 	[[nodiscard]] FTaskEdges Record(FTaskKey Key, std::uint64_t Frame, const void* Instance = nullptr)
 	{
-		using FDeclaredList = typename TDecl::List;   // the declaration, as the compiler composed it
-		PruneExemptions(Frame);
-		FTaskEdges Result;
-		ApplyAll(Result, Key, Frame, Instance, FDeclaredList{});
-		return Result;
+		FInstanceSet Instances;
+		Instances.Reset(Instance);
+		return Record<TDecl>(Key, Frame, Instances);
 	}
 
 	/// @brief How many accessors are remembered (diagnostics: it must not grow with the frame count).
@@ -204,19 +223,40 @@ private:
 		const FMemoryAccess& Access);
 
 	/// @brief Expands a declaration's type list into one `ApplyAccess` per access (compile-time, no array).
+	///
+	/// The INSTANCE half of `(region, instance)` is decided here, and only here: an `Element` access takes the
+	/// copy the supply reported for that region; an `Object` access takes the object the node runs on -- which
+	/// is null for a region that has only one copy in total (a bare `MAHO_DECLARE_REGION`).
 	/// @tparam TAccesses The declared access types.
 	/// @param OutResult The result being built.
 	/// @param Key The item's key.
 	/// @param Frame The frame it belongs to.
+	/// @param Instances Which copy of each region this node touches.
 	template <typename... TAccesses>
 	void ApplyAll(FTaskEdges& OutResult, FTaskKey Key, std::uint64_t Frame,
-		const void* Instance, TTypeList<TAccesses...>)
+		const FInstanceSet& Instances, TTypeList<TAccesses...>)
 	{
+		// One instance per access: the element the supply reported (`Element`), or the object / the region
+		// itself (`Object`).
+		const auto InstanceOf = [&Instances](const auto& Tag) noexcept -> const void*
+		{
+			using FAccess = std::remove_cvref_t<decltype(Tag)>;
+			if constexpr (FAccess::Granularity == EMemoryGranularity::Element)
+			{
+				return Instances.For(RegionToken<typename FAccess::FRegion>());
+			}
+			else if constexpr (IsPerInstanceRegion<typename FAccess::FRegion>)
+			{
+				return Instances.Default();
+			}
+			else
+			{
+				return nullptr;      // a region with one copy in total: the region itself is the instance
+			}
+		};
+
 		(ApplyAccess(OutResult, Key, Frame,
-			FMemoryAccess{ RegionToken<typename TAccesses::FRegion>(),
-				// A per-instance region (a property tag) takes THIS node's instance; a declared tag region
-				// is a singleton, so it stays one (null means "the region itself").
-				IsPerInstanceRegion<typename TAccesses::FRegion> ? Instance : nullptr,
+			FMemoryAccess{ RegionToken<typename TAccesses::FRegion>(), InstanceOf(TAccesses{}),
 				TAccesses::Mode }), ...);
 	}
 

@@ -240,12 +240,26 @@ public:
 	/// @param Ledger The ledger the caller owns and drives.
 	/// @param Key The key being submitted (see `KeyOf`).
 	/// @param Frame The frame that key belongs to.
-	/// @param Instance The instance token (`{Region, Instance}` is what the ledger orders on).
+	/// @param Instances Which copy of each region this node touches.
+	/// @return The earlier keys this node must wait for.
+	[[nodiscard]] static FTaskEdges Derive(FMemoryAccessLedger& Ledger, FTaskKey Key,
+		std::uint64_t Frame, const FInstanceSet& Instances)
+	{
+		return Ledger.Record<TAccesses>(Key, Frame, Instances);
+	}
+
+	/// @brief The same, for the ordinary case: one object is the instance of every per-instance region.
+	/// @param Ledger The ledger.
+	/// @param Key The key being submitted.
+	/// @param Frame The frame that key belongs to.
+	/// @param Instance The object the node runs on (null: a region with one copy in total).
 	/// @return The earlier keys this node must wait for.
 	[[nodiscard]] static FTaskEdges Derive(FMemoryAccessLedger& Ledger, FTaskKey Key,
 		std::uint64_t Frame, const void* Instance)
 	{
-		return Ledger.Record<TAccesses>(Key, Frame, Instance);
+		FInstanceSet Instances;
+		Instances.Reset(Instance);
+		return Derive(Ledger, Key, Frame, Instances);
 	}
 
 	/// @brief Builds the node: the closure the graph runs, under this key, on this owner, through this callable.
@@ -275,6 +289,64 @@ public:
 		return Out;
 	}
 
+	/// @brief Fills which COPY of each region this node touches: the object (default) plus every `Element`
+	///        access's element, found in the contexts BY TYPE.
+	///
+	/// This is the whole machinery `EMemoryGranularity::Element` needs, and it is compile-time: the element type
+	/// came from the region's `FValue` (`TAccess::FElement`), and the context tuple is addressed by type, so the
+	/// compiler picks the parameter. Two contexts of that type would leave the copy ambiguous -- reported here
+	/// rather than guessed.
+	/// @tparam TContexts The context-pointer tuple (`std::tuple<TArgs*...>`).
+	/// @param Owner The object the node runs on.
+	/// @param Contexts The contexts of this run.
+	/// @param Out The set to fill (its default is set here).
+	template <typename TContexts>
+	static void FillInstances(const void* Owner, const TContexts& Contexts, FInstanceSet& Out)
+	{
+		Out.Reset(Owner);
+		FillList(typename TAccesses::List{}, Contexts, Out);
+	}
+
+private:
+	/// @brief Walks the declaration's type list: one `AddElementInstance` per access, at compile time.
+	/// @tparam TAccessTypes The declared access types.
+	/// @tparam TContexts The context-pointer tuple.
+	/// @param Contexts The contexts of this run.
+	/// @param Out The set to fill.
+	template <typename... TAccessTypes, typename TContexts>
+	static void FillList(TTypeList<TAccessTypes...>, const TContexts& Contexts, FInstanceSet& Out)
+	{
+		(AddElementInstance<TAccessTypes>(Contexts, Out), ...);
+	}
+
+	/// @brief Adds one `Element` access's copy (an `Object` access adds nothing: its instance is the owner).
+	/// @tparam TAccessType The declared access.
+	/// @tparam TCtx The context-pointer types.
+	/// @param Contexts The contexts of this run.
+	/// @param Out The set to fill.
+	template <typename TAccessType, typename... TCtx>
+	static void AddElementInstance(const std::tuple<TCtx*...>& Contexts, FInstanceSet& Out)
+	{
+		if constexpr (TAccessType::Granularity == EMemoryGranularity::Element)
+		{
+			using FWant = typename TAccessType::FElement*;
+			constexpr std::size_t Matches =
+				(std::size_t{ 0 } + ... + (std::is_same_v<TCtx*, FWant> ? 1 : 0));
+			static_assert(Matches <= 1,
+				"MAHO_MEMORY_ACCESS: 'Element' granularity found two contexts of that element type -- which copy "
+				"is ambiguous (pass exactly one)");
+			if constexpr (Matches == 1)
+			{
+				if (!Out.Add(RegionToken<typename TAccessType::FRegion>(), std::get<FWant>(Contexts)))
+				{
+					ReportError("FInstanceSet: more 'Element' accesses than the set can hold");
+				}
+			}
+		}
+	}
+
+public:
+
 	// ── the protocol face (`CRecordable`, see `Core/Task/TaskBuffer.h`) ──────────────────────────────────
 	//
 	// Three names, and they are the ONLY thing the recording protocol ever reaches. The `void*` is the seam: the
@@ -288,12 +360,12 @@ public:
 	/// @param User The layer's object (`FMemoryAccessLedger`, in this layer).
 	/// @param Key The key being submitted.
 	/// @param Frame The frame that key belongs to.
-	/// @param Instance The instance token the node runs on.
+	/// @param Instances Which copy of each region this node touches.
 	/// @return The earlier keys this node must wait for.
 	[[nodiscard]] static FTaskEdges Edges(void* User, FTaskKey Key, std::uint64_t Frame,
-		const void* Instance)
+		const FInstanceSet& Instances)
 	{
-		return Derive(*static_cast<FMemoryAccessLedger*>(User), Key, Frame, Instance);
+		return Derive(*static_cast<FMemoryAccessLedger*>(User), Key, Frame, Instances);
 	}
 };
 
@@ -403,16 +475,17 @@ public:
 
 	/// @brief Builds the n-th node it serves.
 	/// @param Occurrence Which node of this type, in recorded order.
-	/// @param OutInstance Filled with the instance token (what per-instance regions key on).
+	/// @param OutInstances Filled with which copy of each region the node touches (the object, plus the element
+	///        each `Element` access named).
 	/// @return The node; an empty `Body` when the run has no more instances.
-	[[nodiscard]] FTaskDesc Apply(std::size_t Occurrence, const void*& OutInstance) const
+	[[nodiscard]] FTaskDesc Apply(std::size_t Occurrence, FInstanceSet& OutInstances) const
 	{
 		if (Occurrence >= Owners.size())
 		{
 			return FTaskDesc{};
 		}
 		FOwner& Owner = Owners[Occurrence];
-		OutInstance = &Owner;
+		TBinding::FillInstances(&Owner, Contexts, OutInstances);
 		FTaskDesc Out;
 		std::apply([&](auto*... Context)
 			{

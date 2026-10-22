@@ -68,6 +68,7 @@
 #pragma once
 
 
+#include <array>
 #include <concepts>
 #include <cstdint>
 #include <functional>
@@ -145,6 +146,100 @@ struct FTaskEdges
 {
 	/// @brief The earlier keys this node waits for.
 	std::vector<FTaskKey> Predecessors{};
+};
+
+/// @brief One region whose COPY is not the object the node runs on (`EMemoryGranularity::Element`).
+///
+/// A region is a kind of memory; ordering is keyed by `(region, instance)`. For a field the instance is the
+/// object (`FInstanceSet::Default`); for a ring's slot, an array element or a vector item it is the ELEMENT the
+/// call passed -- which the declaration cannot know, so the supply reports it here.
+struct FRegionInstance
+{
+	/// @brief Which region this entry is for (its `RegionToken`).
+	const void* Region = nullptr;
+
+	/// @brief Which copy: the element's address.
+	const void* Instance = nullptr;
+};
+
+/// @brief Which copy of each region ONE node touches: a default (the object it runs on) plus per-region
+///        overrides for the regions declared with `EMemoryGranularity::Element`.
+///
+/// Fixed capacity and no allocation: a node declares its accesses statically, so the number of overrides is a
+/// compile-time property of its declaration, and a handful is all any node has (a declaration with more
+/// `Element` accesses than the capacity is reported rather than silently truncated).
+class FInstanceSet
+{
+public:
+	/// @brief How many `Element` regions one node may distinguish (plenty: a declaration names memory, and a
+	///        node touching more than this many distinct CONTAINERS is a design smell worth hearing about).
+	static constexpr std::size_t kMaxOverrides = 8;
+
+	/// @brief Starts a node's set: every region falls back to this instance.
+	/// @param InDefault The object the node runs on (null for a node with no instance).
+	void Reset(const void* InDefault) noexcept
+	{
+		DefaultInstance = InDefault;
+		Count = 0;
+	}
+
+	/// @brief Records one region's copy.
+	/// @param Region The region's token.
+	/// @param Instance The element's address.
+	/// @return Whether it fitted (false when the declaration has more `Element` regions than the capacity).
+	bool Add(const void* Region, const void* Instance) noexcept
+	{
+		if (Count == kMaxOverrides)
+		{
+			return false;
+		}
+		Overrides[Count++] = FRegionInstance{ Region, Instance };
+		return true;
+	}
+
+	/// @brief The instance every region falls back to (the object).
+	/// @return The object's address.
+	[[nodiscard]] const void* Default() const noexcept { return DefaultInstance; }
+
+	/// @brief Which copy of a region this node touches.
+	/// @param Region The region's token.
+	/// @return Its override when it has one, else the default.
+	[[nodiscard]] const void* For(const void* Region) const noexcept
+	{
+		for (std::size_t Index = 0; Index < Count; ++Index)
+		{
+			if (Overrides[Index].Region == Region)
+			{
+				return Overrides[Index].Instance;
+			}
+		}
+		return DefaultInstance;
+	}
+
+	/// @brief Whether a region got its own copy (diagnostics, and what a dump prints).
+	/// @param Region The region's token.
+	/// @return True when an override was recorded for it.
+	[[nodiscard]] bool HasOverride(const void* Region) const noexcept
+	{
+		for (std::size_t Index = 0; Index < Count; ++Index)
+		{
+			if (Overrides[Index].Region == Region)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+private:
+	/// @brief The object the node runs on (what every region without an override uses).
+	const void* DefaultInstance = nullptr;
+
+	/// @brief Per-region copies, in the order the declaration listed them.
+	std::array<FRegionInstance, kMaxOverrides> Overrides{};
+
+	/// @brief How many overrides were recorded.
+	std::size_t Count = 0;
 };
 
 /// @brief One execution node, as the CALLER describes it: the key it is named by, and what to run.

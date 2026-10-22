@@ -205,7 +205,7 @@ public:
 		for (const FRecord& Node : Buffer.Records)
 		{
 			FTaskDesc Desc;
-			const void* Instance = nullptr;
+			Instances.Reset(nullptr);
 
 			std::size_t Chosen = 0;
 			bool bChosen = false;
@@ -225,7 +225,7 @@ public:
 				continue;
 			}
 
-			Desc = Supplies[Chosen].Apply(Supplies[Chosen].Args, Used[Chosen]++, Instance);
+			Desc = Supplies[Chosen].Apply(Supplies[Chosen].Args, Used[Chosen]++, Instances);
 			if (!Desc.Body)
 			{
 				ReportError("TTaskDispatcher::Submit: a supply ran out of instances -- it must cover every "
@@ -236,10 +236,10 @@ public:
 			// The key is composed HERE, from the two sources and nowhere else: the recording's STATIC half, and the
 			// two things only a submit knows (which object, which frame). That is why a recording has no frame and
 			// no instance in it -- and why it can be cached and replayed on other objects.
-			const FTaskKey Key = CombineKey(Node.StaticKey, Instance, CurrentFrame);
+			const FTaskKey Key = CombineKey(Node.StaticKey, Instances.Default(), CurrentFrame);
 
 			Merged.assign(Buffer.Shared.begin(), Buffer.Shared.end());   // reuses capacity
-			const FTaskEdges Edges = Node.Edges(static_cast<void*>(&User), Key, CurrentFrame, Instance);
+			const FTaskEdges Edges = Node.Edges(static_cast<void*>(&User), Key, CurrentFrame, Instances);
 			Merged.insert(Merged.end(), Edges.Predecessors.begin(), Edges.Predecessors.end());
 
 			Desc.Key = Key;
@@ -335,6 +335,9 @@ private:
 
 	/// @brief Per-submit cursors into the supply list (reset every `Submit`).
 	std::vector<std::size_t> Used;
+
+	/// @brief One node's instances, reused between nodes (what the supply fills: the object plus element copies).
+	FInstanceSet Instances;
 
 	/// @brief One node's shared+own edges, reused between nodes (capacity is the point).
 	std::vector<FTaskKey> Merged;

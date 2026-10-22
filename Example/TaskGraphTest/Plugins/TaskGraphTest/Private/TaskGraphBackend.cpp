@@ -81,7 +81,7 @@ namespace TaskGraphTest
 }
 
 // A region's readable name (the identity is the type itself; this is what a dump prints). It has to come
-// BEFORE any declaration that USES the region: `MAHO_MEMORY_ACCESS_WRITE(FB16Buffer)` is checked against the name
+// BEFORE any declaration that USES the region: `MAHO_MEMORY_ACCESS(FB16Buffer, Write, Object)` is checked against the name
 // the moment it is written, so a name declared later is a constraint failure, not a late binding.
 MAHO_DECLARE_REGION(TaskGraphTest::FB16BufferRegion);
 MAHO_DECLARE_REGION(TaskGraphTest::FB16ChannelRegion);
@@ -102,16 +102,16 @@ namespace TaskGraphTest
 		MAHO_ACCESS_MEMBERS(Name, __VA_ARGS__);                                                          \
 	}
 
-	TEST_DECLARE_ACCESSES(B16_Write, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
-	TEST_DECLARE_ACCESSES(B16_Read, MAHO_MEMORY_ACCESS_READ(FB16Buffer));
-	TEST_DECLARE_ACCESSES(B16_Destroy, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
-	TEST_DECLARE_ACCESSES(B16_ChannelWrite, MAHO_MEMORY_ACCESS_WRITE(FB16Channel));
+	TEST_DECLARE_ACCESSES(B16_Write, MAHO_MEMORY_ACCESS(FB16Buffer, Write, Object));
+	TEST_DECLARE_ACCESSES(B16_Read, MAHO_MEMORY_ACCESS(FB16Buffer, Read, Object));
+	TEST_DECLARE_ACCESSES(B16_Destroy, MAHO_MEMORY_ACCESS(FB16Buffer, Write, Object));
+	TEST_DECLARE_ACCESSES(B16_ChannelWrite, MAHO_MEMORY_ACCESS(FB16Channel, Write, Object));
 
 	// A HELPER (a plain function) and a CALLER that pulls it in: the caller's list now carries the helper's
 	// write, and a declaration that was never made does not compile.
-	TEST_DECLARE_ACCESSES(B16_Helper, MAHO_MEMORY_ACCESS_WRITE(FB16Output));
+	TEST_DECLARE_ACCESSES(B16_Helper, MAHO_MEMORY_ACCESS(FB16Output, Write, Object));
 	TEST_DECLARE_ACCESSES(B16_Caller,
-		MAHO_MEMORY_ACCESS_READ(FB16Input),
+		MAHO_MEMORY_ACCESS(FB16Input, Read, Object),
 		MAHO_ACCESS_INCLUDE(B16_Helper));
 
 	// A DIAMOND: two paths to the same declaration. Reaching one access twice must stay harmless.
@@ -120,12 +120,12 @@ namespace TaskGraphTest
 		MAHO_ACCESS_INCLUDE(B16_DiamondLeft),
 		MAHO_ACCESS_INCLUDE(B16_Helper));
 
-	// A declaration that touches NOTHING: the shape `MAHO_ACCESS_NONE` exists for (an item that is a unit of
+	// A declaration that touches NOTHING: the shape `` exists for (an item that is a unit of
 	// work but has no ordering to derive).
-	TEST_DECLARE_ACCESSES(B16_Nothing, MAHO_ACCESS_NONE);
+	TEST_DECLARE_ACCESSES(B16_Nothing);
 
 	// B17: the METHOD's accesses first (a task is a function before it is a task)...
-	TEST_DECLARE_ACCESSES(B17_Tick_Execute, MAHO_MEMORY_ACCESS_WRITE(FB16Buffer));
+	TEST_DECLARE_ACCESSES(B17_Tick_Execute, MAHO_MEMORY_ACCESS(FB16Buffer, Write, Object));
 }
 
 // B24/B27: a FIELD and its declaration. The region is the nested tag `MAHO_FIELD` generates
@@ -135,7 +135,7 @@ struct B24_PropertyHolder
 	MAHO_FIELD(int, Position);
 };
 TEST_DECLARE_ACCESSES(B24_PropertyWrite,
-	MAHO_MEMORY_ACCESS_WRITE(B24_PropertyHolder::Position));
+	MAHO_MEMORY_ACCESS(B24_PropertyHolder::Position, Write, Object));
 
 // A global piece of memory is a bare region (a singleton: `MAHO_DECLARE_REGION` marks it as one) plus whatever
 // storage it has.
@@ -144,7 +144,7 @@ struct B29_CounterRegion
 };
 MAHO_DECLARE_REGION(B29_CounterRegion);
 inline int B29_Counter = 0;
-TEST_DECLARE_ACCESSES(B29_Counter_Write, MAHO_MEMORY_ACCESS_WRITE(B29_Counter));
+TEST_DECLARE_ACCESSES(B29_Counter_Write, MAHO_MEMORY_ACCESS(B29_Counter, Write, Object));
 
 // B18-B23: the owners those blocks run nodes on, and the bindings that declare what each of them touches.
 // The bindings are declared HERE, at `Maho` scope, because they are explicit specializations of
@@ -176,14 +176,51 @@ namespace TaskGraphTest
 
 MAHO_DECLARE_FUNCTION_BINDING(FIntTickNode,
 	static_cast<void (TaskGraphTest::FIntTickOwner::*)(int&)>(&TaskGraphTest::FIntTickOwner::Tick),
-	MAHO_MEMORY_ACCESS_WRITE(TaskGraphTest::FB16Buffer));
+	MAHO_MEMORY_ACCESS(TaskGraphTest::FB16Buffer, Write, Object));
 
 // B43: a NAMED plain field is declarable exactly like a property -- the difference is only that nothing can be
 // observed on it (no `Get`/`Edit` channel), so the honesty check stays silent about it.
-TEST_DECLARE_ACCESSES(FDragAccesses, MAHO_MEMORY_ACCESS_WRITE(Maho::DemoLayer::FLight::Drag));
+TEST_DECLARE_ACCESSES(FDragAccesses, MAHO_MEMORY_ACCESS(Maho::DemoLayer::FLight::Drag, Write, Object));
 MAHO_DECLARE_FUNCTION_BINDING(FOtherTickNode,
 	static_cast<void (TaskGraphTest::FOtherTickOwner::*)(int&)>(&TaskGraphTest::FOtherTickOwner::Tick),
-	MAHO_MEMORY_ACCESS_WRITE(TaskGraphTest::FB16Buffer));
+	MAHO_MEMORY_ACCESS(TaskGraphTest::FB16Buffer, Write, Object));
+
+// B44: one object, MANY copies -- the ring/array case. The memory is a container field, and each copy is the
+// element the CALL passes (`Element` granularity); the whole-container form (`Object`) collapses them into one.
+namespace TaskGraphTest
+{
+	/** One slot of a ring: the unit an upload node fills. */
+	struct FSlot
+	{
+		float Value = 0.0f;
+	};
+
+	/** The ring's storage type (an alias, because a comma inside a macro argument splits it). */
+	using FSlotArray = std::array<FSlot, 4>;
+
+	/** The owner of the ring -- it is NOT a task: a binding needs a member function, not an interface. */
+	struct FSlotOwner
+	{
+		MAHO_FIELD(FSlotArray, Slots);   // FValue = std::array<FSlot,4> -> the element type is FSlot
+		int Writes = 0;
+
+		void Touch(FSlot& Slot)
+		{
+			Slot.Value += 1.0f;
+			++Writes;
+		}
+	};
+}
+
+/** One slot per node: the instance is the element the call passed. */
+MAHO_DECLARE_FUNCTION_BINDING(FTouchSlot,
+	static_cast<void (TaskGraphTest::FSlotOwner::*)(TaskGraphTest::FSlot&)>(&TaskGraphTest::FSlotOwner::Touch),
+	MAHO_MEMORY_ACCESS(TaskGraphTest::FSlotOwner::Slots, Write, Element));
+
+/** The SAME memory as one whole: every slot collapses into one instance (what `Element` is FOR). */
+MAHO_DECLARE_FUNCTION_BINDING(FTouchWholeRing,
+	static_cast<void (TaskGraphTest::FSlotOwner::*)(TaskGraphTest::FSlot&)>(&TaskGraphTest::FSlotOwner::Touch),
+	MAHO_MEMORY_ACCESS(TaskGraphTest::FSlotOwner::Slots, Write, Object));
 
 namespace
 {
@@ -2015,6 +2052,56 @@ int RunTaskGraphBackendTest()
 			Check("B43 a named field is declarable, and is a region of its own",
 				Rows == 1 && bWrote
 					&& Core::RegionToken<FDragRegion>() != Core::RegionToken<FPositionRegion>());
+		}
+
+		// B44: ONE object, MANY copies. `Element` granularity makes the instance "the element the call passed",
+		// so two slots of one ring are two pieces of memory; `Object` granularity is the same declaration with
+		// the whole container as one instance -- which is exactly the collapse this granularity exists to avoid.
+		{
+			using FOwner = TaskGraphTest::FSlotOwner;
+			using FSlotsRegion = TaskGraphTest::FSlotOwner::SlotsRegion;
+			static_assert(std::is_same_v<FSlotsRegion::FValue, std::array<TaskGraphTest::FSlot, 4>>);
+			static_assert(std::is_same_v<typename Core::TAccess<FSlotsRegion, Core::EMemoryAccess::Write,
+				Core::EMemoryGranularity::Element>::FElement, TaskGraphTest::FSlot>);
+
+			FOwner Owner{};
+			FMemoryAccessLedger Ledger(2);
+
+			// What the SUPPLY reports: the element the call passed (found in the contexts by type).
+			Core::TTaskBatch<FTouchSlot> Supply{ Owner, Owner.Slots[2] };
+			Core::FInstanceSet Filled;
+			Filled.Reset(nullptr);
+			(void)Supply.Apply(0, Filled);
+			Check("B44 an Element access takes the copy from the contexts, by type",
+				Filled.For(Core::RegionToken<FSlotsRegion>()) == &Owner.Slots[2]);
+
+			// Two different slots of ONE object: no edge between them.
+			Core::FInstanceSet First;
+			First.Reset(&Owner);
+			First.Add(Core::RegionToken<FSlotsRegion>(), &Owner.Slots[0]);
+			Core::FInstanceSet Second;
+			Second.Reset(&Owner);
+			Second.Add(Core::RegionToken<FSlotsRegion>(), &Owner.Slots[1]);
+
+			const Core::FTaskEdges FirstEdges = Ledger.Record<FTouchSlot::FAccesses>(KeyOf("B44.A"), 1, First);
+			const Core::FTaskEdges SecondEdges = Ledger.Record<FTouchSlot::FAccesses>(KeyOf("B44.B"), 1, Second);
+			Check("B44 two slots of one object do not order (they are two pieces of memory)",
+				FirstEdges.Predecessors.empty() && SecondEdges.Predecessors.empty());
+
+			// ... and the SAME slot twice does order.
+			const Core::FTaskEdges AgainEdges = Ledger.Record<FTouchSlot::FAccesses>(KeyOf("B44.C"), 1, First);
+			Check("B44 ... but the same slot does", AgainEdges.Predecessors.size() == 1);
+
+			// The `Object` form of the same memory, on its OWN owner (so the element writes above cannot be
+			// confused with it -- `&Owner == &Owner.Slots[0]`, the ring being the first member): every slot is
+			// one instance, so the two DO order.
+			FOwner WholeOwner{};
+			const Core::FTaskEdges WholeFirst =
+				Ledger.Record<FTouchWholeRing::FAccesses>(KeyOf("B44.WholeA"), 1, &WholeOwner);
+			const Core::FTaskEdges WholeSecond =
+				Ledger.Record<FTouchWholeRing::FAccesses>(KeyOf("B44.WholeB"), 1, &WholeOwner);
+			Check("B44 Object granularity collapses the ring into ONE piece of memory",
+				WholeFirst.Predecessors.empty() && WholeSecond.Predecessors.size() == 1);
 		}
 	}
 

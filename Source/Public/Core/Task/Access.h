@@ -38,6 +38,31 @@ enum class EMemoryAccess : std::uint8_t
 	Write,
 };
 
+/// @brief How many copies of the region a declaration is talking about -- i.e. what the INSTANCE half of
+///        `(region, instance)` means for it.
+///
+/// A region is a KIND of memory; ordering is keyed by `(region, instance)`, so the question "which copy" has to
+/// be answered before any edge can be drawn. Three answers exist, and the first two need no declaration because
+/// the region already implies them:
+///
+///   * **Object** -- one copy per OBJECT (a field: every entity has its own `Position`), or exactly one copy
+///     when the region is not per-instance (a global). The instance is the object the node runs on, which the
+///     supply always knows.
+///   * **Element** -- several copies INSIDE one object (a ring's slots, an array's elements, a vector's items).
+///     The object is no longer enough, so the declaration says "the copy is the element the CALL passed in"
+///     -- and the element type is read off the region's `FValue` (`T[4]`, `std::array<T,N>`, `std::vector<T>`).
+///
+/// Both are `MemoryAccess`'s business only in the sense of naming the INSTANCE: the mode (read/write) is
+/// unchanged, and a region's granularity never adds or removes an edge by itself.
+enum class EMemoryGranularity : std::uint8_t
+{
+	/// @brief One copy per object (or one in total, for a region that is not per-instance).
+	Object,
+
+	/// @brief Several copies inside one object; the copy is the element the call passed.
+	Element,
+};
+
 /// @brief One memory access, as a declaration states it.
 ///
 /// Two tokens, not one: the REGION says which DECLARATION (which kind of memory) and the INSTANCE says which
