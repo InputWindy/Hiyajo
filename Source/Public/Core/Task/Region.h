@@ -307,9 +307,15 @@ struct TAccess
 /// @brief Pulls ANOTHER declaration's accesses into this one: a type-list splice, so it is transitive, free,
 ///        and a label that was never declared does not compile.
 ///
+/// The meaning is "**X's accesses happen before I return**". That is the whole contract, and it is why a
+/// DEFERRED call must not be included: registering a callback (a lambda queued for later, a `std::function`
+/// stored in a member, a signal subscription) does not run it during this call, so including its accesses would
+/// claim an ordering that never happens. The deferred work belongs to whoever INVOKES it -- ideally as a node of
+/// its own (see design D31).
+///
 /// It composes the list every declaration macro uses -- the binding macros apply it inside their accesses type,
 /// exposes its `List`, so `MAHO_ACCESS_INCLUDE(FLightSwarm)` reads as "this node touches everything that node
-/// touches" -- the ordinary case for an implementation that runs another one.
+/// touches -- during this call" -- the ordinary case for an implementation that runs another one synchronously.
 /// @param TDecl The declaration (or binding) to include.
 #define MAHO_ACCESS_INCLUDE(TDecl) typename TDecl::List
 

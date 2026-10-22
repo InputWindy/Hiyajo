@@ -2102,6 +2102,32 @@ int RunTaskGraphBackendTest()
 				Ledger.Record<FTouchWholeRing::FAccesses>(KeyOf("B44.WholeB"), 1, &WholeOwner);
 			Check("B44 Object granularity collapses the ring into ONE piece of memory",
 				WholeFirst.Predecessors.empty() && WholeSecond.Predecessors.size() == 1);
+
+			// The whole path, end to end: record two nodes, submit them with two supplies (one slot each), and the
+			// dispatcher derives, submits and RUNS them -- each on the element its supply passed.
+			{
+				FThreadPool Pool(2);
+				FMemoryAccessLedger RunLedger(2);
+				Core::FTaskSystem System(Pool, RunLedger);
+				System.Initialize();
+
+				FOwner Runner{};
+				Core::FTaskBuffer Frame;
+				Frame.Begin();
+				Frame.Record<FTouchSlot>();
+				Frame.Record<FTouchSlot>();
+				Frame.End();
+
+				(void)System.Advance(1);
+				Check("B44 two nodes of one kind submit with one supply per slot",
+					System.Submit(Frame, Core::TTaskBatch<FTouchSlot>{ Runner, Runner.Slots[0] },
+						Core::TTaskBatch<FTouchSlot>{ Runner, Runner.Slots[1] }) == 2);
+				System.Wait();
+
+				Check("B44 each node wrote ITS OWN slot",
+					Runner.Writes == 2 && Runner.Slots[0].Value == 1.0f && Runner.Slots[1].Value == 1.0f
+						&& Runner.Slots[2].Value == 0.0f && Runner.Slots[3].Value == 0.0f);
+			}
 		}
 	}
 
