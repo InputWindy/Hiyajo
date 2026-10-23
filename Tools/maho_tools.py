@@ -2523,11 +2523,17 @@ def fix_plugin(cplugin_path: Path) -> list[str]:
 	# 手写的 <plugin>/Docs.py 已删除：这里直接转调 Tools/docs_scan.py（与 Source/Docs.html 同一套）。
 	import subprocess
 	import sys as _sys
+	import os as _os
 	scanner = Path(__file__).resolve().parent / "docs_scan.py"
+	# The scanner prints with the console codec; this side decodes as UTF-8 (see `docs_scan.py`).
+	child_env = dict(_os.environ)
+	child_env["PYTHONIOENCODING"] = "utf-8"
+	child_env["PYTHONUTF8"] = "1"
 	try:
 		proc = subprocess.run([_sys.executable, str(scanner), "--root", str(base),
 		                       "--out", str(base / "Docs.html"), "--quiet"],
-		                      capture_output=True, text=True, encoding="utf-8", errors="replace")
+		                      capture_output=True, text=True, encoding="utf-8", errors="replace",
+		                      env=child_env)
 		if proc.returncode == 0:
 			summary = (proc.stdout or "").strip().splitlines()[-1] if (proc.stdout or "").strip() else ""
 			messages.append(f"RENDERED Docs.html（{summary}）")

@@ -16,6 +16,7 @@ plugin_docs.py —— 为每个插件生成 `<plugin>/Docs.html`（与 `.cplugin
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -49,8 +50,13 @@ def main() -> int:
 		           "--out", str(Dir / "Docs.html")]
 		if Args.check:
 			Command += ["--check", "--quiet"]
+		# The child prints with the console codec; this side decodes as UTF-8 (see the same note in
+		# `docs_scan.py`). Pin the child to UTF-8 so Chinese survives the pipe.
+		ChildEnv = dict(os.environ)
+		ChildEnv["PYTHONIOENCODING"] = "utf-8"
+		ChildEnv["PYTHONUTF8"] = "1"
 		Proc = subprocess.run(Command, capture_output=True, text=True, encoding="utf-8",
-		                      errors="replace")
+		                      errors="replace", env=ChildEnv)
 		Lines = (Proc.stdout or "").strip().splitlines()
 		print(f"[plugin_docs] {Dir.as_posix()}/Docs.html  {Lines[-1] if Lines else '（无输出）'}")
 		if Args.check and Args.verbose and Proc.returncode == 1:

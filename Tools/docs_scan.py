@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import os
 import re
 import sys
 from pathlib import Path
@@ -904,12 +905,18 @@ def RunIsolated(Root: Path, Options) -> int:
 		Paths = Paths[:Options.limit]
 
 	D.Reset()
+	# The child prints JSON with `ensure_ascii=False`, so its bytes carry whatever the CONSOLE codec is
+	# (cp936 on a Chinese Windows) while this side decodes as UTF-8 -- every non-ASCII character would arrive
+	# as a replacement char. Pin the child's streams to UTF-8 instead of relying on the locale.
+	ChildEnv = dict(os.environ)
+	ChildEnv["PYTHONIOENCODING"] = "utf-8"
+	ChildEnv["PYTHONUTF8"] = "1"
 	for Path_ in Paths:
 		Rel = Path_.relative_to(Root).as_posix()
 		if not Matches(Rel, Options):
 			continue
 		Proc = subprocess.run([sys.executable, Script, "--root", str(Root), "--one", Rel, "--json"],
-		                      capture_output=True, text=True, encoding="utf-8", errors="replace")
+		                      capture_output=True, text=True, encoding="utf-8", errors="replace", env=ChildEnv)
 		Line = (Proc.stdout or "").strip().splitlines()
 		if not Line:
 			Failures.append(Rel)
