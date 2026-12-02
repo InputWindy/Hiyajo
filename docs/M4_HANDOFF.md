@@ -8,7 +8,6 @@
 
 ## Step 4.1 — Assimp v5.4.3 + stb_image + `.masset` 原生资产容器
 
-> 执行器：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。
 > 执行文档：`docs/M4_STEP4_1_ASSIMP_IMAGE_PLAN.md`。
 > 本阶段范围：Assimp 模型导入库 + `stb_image` / `stb_image_write` 图像库接入，UE 风格 `.masset`
 > 统一引擎原生资产容器（`FAssetGuid` + `AssetRegistry` + `FMaterialAsset` + `FPrefabAsset`），以及
@@ -357,7 +356,6 @@ build/runtime/bin/{Debug,Release,Shipping} 中 Assimp* 条目 = 0 / 0 / 0
 
 # MahoV2 — M4 Step 4.1.5 交付报告（多流 `FMeshGeometry` + 可扩展 `IVertexFactory` + SoA `FStaticMeshAsset`）
 
-> 执行器：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。
 > 执行文档：`docs/M4_STEP4_1_5_VERTEX_FACTORY_PLAN.md`。
 > 本阶段范围：删除 `IRender.h` 里硬编码的单流顶点结构，升级为 **多流几何 + 顶点工厂**；CPU 侧
 > `FStaticMeshAsset` 与 `.masset` 同步升级为 **SoA 分流**，让 Assimp 算出的切线（含 handedness `w`）
@@ -857,7 +855,7 @@ RDG 资源布局：每 Slot 固定 32 槽，前 16 槽按 `ImportRenderTarget(Na
 3. **原生函数双向封送**：`MathEx.Add3`（Int64 和）、`Join`（字符串参数→字符串返回）、`Scale`（Double）、
    `Not`（Bool）、`Describe`（一次吃 `Int64/String/Double/Bool` 四种参数并按格式回传
    `i=7;s=x;d=1.25;b=true;`）、`Maho.Log`（Nil 返回 + 自己的全局表，C++ 侧确认收到了脚本字符串）；
-4. **中文路径的真实 `.lua`**：`Saved/SandboxTest/书架/test_actor.lua` → `LoadModule` →
+4. **中文路径的真实 `.lua`**：`Saved/SandboxTest/<non-ascii>/test_actor.lua` → `LoadModule` →
    `CallMethod(OnInit, 2)` → `CallMethod(OnUpdate, 0.5)` 两次（1→2→3，证明 `self` 状态跨调用保留）→
    覆写文件 `ReloadModule`（**同一句柄**立刻跑新逻辑：`4242.5` / `OnInit→100`）→ 代次被改的句柄被拒绝 →
    `ReleaseModule` 后旧句柄失效、二次释放被拒绝、`CollectGarbage` 后计数为 0；另外覆盖了缺失文件、语法坏模块、
@@ -867,16 +865,16 @@ RDG 资源布局：每 Slot 固定 32 槽，前 16 槽按 `ImportRenderTarget(Na
    （`Add3(20,22)==42`、`Join('re','play')=='replay'`）；再验证「只装 `Script` 不装后端」时 10 条 API 全部
    优雅失败，然后按需装后端 → 那条「无后端时注册」的 `Triple(14)==42` 立即生效。
 
-> 中文路径这一段第一次跑出来的是**乱码目录 `涔︽灦`**：`std::filesystem::path("书架")` 会把源文件里的 UTF-8
+> 中文路径这一段第一次跑出来的是**乱码目录 `<mojibake>`**：`std::filesystem::path("中文目录")` 会把源文件里的 UTF-8
 > 字节按 ANSI 代码页解码。修正为 `path(std::u8string(u8"..."))` 后，目录名与 `u8string()` 往返都严格是
-> `书架`——这也正是「UTF-8 路径」这条红线唯一正确的验证方式。
+> `中文目录`——这也正是「UTF-8 路径」这条红线唯一正确的验证方式。
 
 ## 5. 验收 2：`MahoEditorApp`（23 个插件 + 每帧 Lua 驱动 ECS 实体）
 
 - `StartupModules` 变成 **23** 个，仍然乱序，且把 `LuaScript` 排在 `Script` **前面**；
 - 通过**纯语言无关**的 `RegisterNativeFunction` 注册三个桥：`Game.GetEntityCount`、`Game.GetPositionY`、
   `Game.SetPositionY`（实体句柄 = `Index<<32|Generation` 打包成 `int64`，因为值 ABI 里没有「实体」这种类型）；
-- 生成并加载 **真实脚本文件** `Saved/EditorAppTest/书架/behavior_actor.lua`（`OnStart` 读实体数、
+- 生成并加载 **真实脚本文件** `Saved/EditorAppTest/<non-ascii>/behavior_actor.lua`（`OnStart` 读实体数、
   `OnUpdate` 用 `0.6 + 1.2*sin(t*2.5)` 写入 `Position.Y` 并返回该值）；
 - 帧循环里每帧 `CallMethod(Actor, "OnUpdate", { dt })`（在 `World->BuildFrame` 之前的帧边界）；
   第 8 帧断言「ECS 组件里的 Y **等于** Lua 返回的 Y」「确实离开了出生高度」「留在振幅内」「句柄仍活着」；
@@ -986,7 +984,6 @@ runtime\bin\Release\LuaScript.dll
 
 # MahoV2 — M4 Step 4.3 交付报告（`Plugins/ECS` 纯多实例 Registry 机制 + `GameWorld` 项目特化世界）
 
-> 执行器：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。
 > 执行文档：`docs/M4_STEP4_3_ECS_REGISTRY_SPLIT_PLAN.md`。
 > 本阶段范围：把原来的 `Plugins/World/` **彻底拆干净** —— 引擎机制层改成纯数据容器
 > `Plugins/ECS`（`ECS.dll`，零 World / 零 System / 零 Phase），项目语义层新增
@@ -1168,7 +1165,6 @@ build\editor\bin\Debug\{ECS,GameWorld}.dll -> 同上（DLL 是同一份源码，
 
 # Step 4.4 — `Asset.dll` 独立中央资源管理器 Hub + 下游 Spoke 自动同步
 
-> 执行器：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。
 > 执行文档：`docs/M4_STEP4_4_RESOURCE_MANAGER_PLAN.md`。
 > 本阶段范围：把 `Plugins/Asset/` 从「一个可被驱动的异步资产库」升级为**完整的独立中央资源管理器**
 > （运行期编解码注册表 + 环路安全的依赖图递归流式加载包 + 引用计数自动卸载 + 热重载 + 多消费者游标
@@ -1403,7 +1399,6 @@ MahoEditorApp.exe            -> MahoRuntime, MahoCore + CRT + KERNEL32
 
 # MahoV2 — M4 Step 4.5 交付报告（`Engine/Runtime` 彻底解耦：只依赖 `MahoCore`）
 
-> 执行器：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。
 > 执行文档：`docs/M4_STEP4_5_RUNTIME_DECOUPLE_PLAN.md`。
 > 本阶段范围：把 `Engine/Runtime`（`MahoRuntime.dll`）里残留的**插件概念**——`Platform` 的建窗/轮询/销毁、
 > `Config` 的 CVar 查找、`Log` 的日志宏——一次性剥离，使这一层**只依赖 `MahoCore`**；同时把根

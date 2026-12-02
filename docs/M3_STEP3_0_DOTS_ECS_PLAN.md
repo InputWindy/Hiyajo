@@ -1,6 +1,5 @@
 # MahoV2 — M3 前置重构（Step 3.0：Unity DOTS 风格 Archetype + 16KB Chunk + Fluent Query ECS）执行文档
 
-> **目标读者**：`architect-delegate-ds` 派发的 `leihuo / deepseek-v4.1-flash` 独立执行上下文（或新窗口开发者）。  
 > **前置基线**：M0 / M1 / M2 全部验收通过（`Engine/` 仅含 `Core/` 与 `Runtime/`，所有功能以匿名插件位于顶层 `Plugins/`）。  
 > **重构动机**：M2 的 `World.dll` 硬编码了 4 个内置组件（`Transform`/`Velocity`/`MeshRender`/`Camera`）和 4 个 Sparse-Set 池，外部插件无法注册自定义组件，也不具备 Archetype Chunk 缓存局部性与 Fluent Query 体验。在 M3（Asset / UI / Editor）展开前，一次性把 `World.dll` 升级为 **100% 通用、零业务假设的 Unity DOTS 风格 ECS**。
 

@@ -7,7 +7,6 @@
 > `stdio` EOF 自动退出；外部真进程 MCP 客户端实战验收脚本 `Scripts/McpClientSmokeTest.ps1`）。
 > **执行文档**：[M6_M1_LEAN_CAPTURE_SCENE_PLAN.md](M6_M1_LEAN_CAPTURE_SCENE_PLAN.md)、
 > [M6_M2_MCP_SERVER_PLAN.md](M6_M2_MCP_SERVER_PLAN.md)、[M6_M3_AGENT_HOST_PLAN.md](M6_M3_AGENT_HOST_PLAN.md)。
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经 `architect-delegate-ds` 派发），2026-12-02 / 12-03 实机落地并全量验收。
 > **结论**：全 5 矩阵 **0 Error / 0 Warning**；全部可执行文件 **0 Failures / 0 Validation Error / 0 Validation Warning**；
 > `Engine/Core` + `Engine/Runtime` 45 文件 SHA256 与基线 **0 差异**；`build/runtime/bin` **0 个**
 > `*MCP*` / `*Editor*` / `*Assimp*` / `*AgentHost*`；PE 导入表**无跨插件 `.lib` 导入**；
@@ -116,7 +115,7 @@ virtual bool ReadbackTexture(FRHITextureHandle Texture,
 - PNG 编码走 `IStandardAssetCodecs::EncodePngBytes`（`stb_image_write`），**路径规则与资产层一致**：
   首字符 `'/'` 走 `IVirtualFileSystem::WriteFile`，否则按物理路径写（父目录按需创建）；
 - UTF-8 路径转换带 `try/catch` 回退（`std::filesystem::path(u8string)` 遇到非 UTF-8 的 argv 路径会抛
-  `system_error`；回退到窄字符构造），因此 `.../书架/...` 与命令行传入的路径都能写。
+  `system_error`；回退到窄字符构造），因此 `.../<非ASCII目录>/...` 与命令行传入的路径都能写。
 
 ### 3.3 实测数据（`--test-capture`，640×360）
 
@@ -202,7 +201,7 @@ struct FSceneDocument {              // 整份文档
 - 22 个匿名插件**乱序** `InstallBatch`（Reflect/Archive/VFS/LuaScript/Script/AssimpImporter/UIFeature/UI/
   MeshFeature/RenderKit/StandardAssets/Asset/Render/RHI/SceneMirror/GameWorld/ECS/Platform/Log/Config/Name/Paths）；
 - 场景：相机 + 棋盘地面 + 48 个旋转物体；HUD 是声明式视图（`Game.Hud`，零 ImGui 调用）；
-- Lua：`Saved/AgentHostTest/书架/behavior_actor.lua`，三个 C++ 桥函数（`Game.GetEntityCount` /
+- Lua：`Saved/AgentHostTest/<non-ascii>/behavior_actor.lua`，三个 C++ 桥函数（`Game.GetEntityCount` /
   `GetPositionY` / `SetPositionY`），每帧 `Actor:OnUpdate(dt)`；
 - 开关：`--test-assets` / `--test-capture` / `--test-scene` / `--test-playmode` / `--test-hotreload` /
   `--test-resize` / `--dump-trace=<path>` / `--headless` / `--feature-level=desktop|mobile|highend` / `--frames=N`。
@@ -269,7 +268,7 @@ struct FSceneDocument {              // 整份文档
 
 ## 7. 踩过的坑（写给下一个人）
 
-1. **UTF-8 路径 × `std::filesystem::path`**：`path(std::string)` 按进程 ANSI 代码页解码，`.../书架/...`
+1. **UTF-8 路径 × `std::filesystem::path`**：`path(std::string)` 按进程 ANSI 代码页解码，`.../<非ASCII目录>/...`
    会变成 mojibake，于是「刚写的文件 `exists()` 为 false」。反过来 `path(u8string)` 对**非 UTF-8** 的
    argv 路径会抛 `system_error`（表现为 `Maho CRASH (exception e06d7363)`）。
    **正确写法**：先试 `u8string`，`catch` 后回退窄字符构造。`GameWorld` / `RenderKit` / `AgentHost` 三处都已按此实现。
@@ -623,7 +622,7 @@ MCP 侧的关键计数（实战脚本每次运行都一样）：`tools/list = 26
 $ .\MahoAgentHost.exe --mcp-port=0 --empty-scene          （或由 MCP 客户端以 --mcp-stdio 挂载）
 [AgentHost] MCP_TCP_READY port=49812
 
-客户端（Claude / Cursor / DSH / 任意 Python·PowerShell 脚本）：
+客户端（Claude / Cursor / 任意 Python·PowerShell 脚本）：
   initialize                  → 2024-11-05 + 26 工具 / 6 资源
   scene.list_entities         → 世界只有 camera + ground（--empty-scene）
   scene.create_entity   ×3    → 三个不同颜色/坐标的物体（每个都进撤销栈）

@@ -1,6 +1,5 @@
 # MahoV2 — 对齐老 Maho 的三层独立 RT 合成管线执行文档
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **核心目标**：彻底对齐老 Maho 的离屏合成架构，**杜绝任何 3D 场景与 UI 在同一张 RT 上叠加绘制**——无论是否开启 Editor，3D 画面永远画在独立的 3D RT 上，再由 UI 通过 `ImGui::Image` 采样合成到独立的 UI RT 上。
 
 ---

@@ -1,6 +1,5 @@
 # MahoV2 — M3 Step 3.1 执行文档（RHI 纹理采样/AlphaBlend + 异步 `Asset.dll` + 3D 贴图 + ECS 补丁）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`。  
 > **红线**：严禁改 `Engine/Core/` 与 `Engine/Runtime/`；零跨插件 `.lib` 导入；三方/OS 库仅隔离在插件 `Private/`；用 `Type` 不用 `Kind`；全 5 矩阵 0 Error / 0 C++ Warning / 0 Validation Error。
 
 ---

@@ -1,6 +1,5 @@
 # MahoV2 — M3.5 泛型异步资源系统重构执行文档（`Asset.dll` 纯 CPU 化 + `TAssetCodec<T>` + `Render` 下游 GPU 镜像）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **重构动机**：
 > 1. 原 Step 3.1 的 `Asset.dll` 硬编码了 `Texture2D` / `StaticMesh` 两种类型，无法由外部插件扩展新资产类型且缺少异步导出；
 > 2. 原 `Asset.dll` 反向耦合了 `RHI` 与 `Render` 去做 CPU→GPU 上传，倒置了分层——**`Asset` 应是纯 CPU 异步 IO / 泛型编解码 / 资产目录层，`Render` 才是 `Asset` 的下游消费者**。

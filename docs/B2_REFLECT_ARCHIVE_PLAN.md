@@ -1,6 +1,5 @@
 # MahoV2 — 架构底座 B2 执行文档（轻量反射 `Plugins/Common/Reflect` + 版本化双后端序列化 `Plugins/Common/Archive`）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：零 UHT、零三方依赖地打造工业级 **轻量反射（`Reflect.dll`）+ 版本化双后端序列化（`Archive.dll`：Compact Binary + 人类/AI 可读 JSON）**，实现“一次声明字段元数据 → 二进制与 JSON 双格式自动序列化 + Schema 演进前向/后向兼容（少字段保默认、多字段安全跳过、乱序字段精确还原）+ 为后续自动 Inspector / Lua 绑定 / Undo 事务打下统一基石”。
 
 ---

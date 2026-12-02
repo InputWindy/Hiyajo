@@ -1,7 +1,6 @@
 # MahoV2 — AI-Native MCP 路线 M3 收官执行文档（双模 `MahoAgentHost.exe` + 零 `stdout` 污染 `--mcp-stdio` + 自由漫游实时预览窗 + 外部真进程 MCP 实战验收）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
-> **目标**：把 `MahoAgentHost.exe` 打造成可直接挂载到任何真实 MCP 客户端（DSH / Claude Desktop / Cursor / Windsurf / 自定义 Python/PowerShell Agent）的**工业级双模 AI 引擎宿主**，并用独立外部进程通过真实 `stdio` 管道和真实 `TCP` Socket 完成从零搭建 3D 场景、写并执行 Lua、截真图验证像素、Undo/Redo 回滚、保存重载 `.mscene` 并优雅关停的全流程实战验收！
+> **目标**：把 `MahoAgentHost.exe` 打造成可直接挂载到任何真实 MCP 客户端（Claude Desktop / Cursor / Windsurf / 自定义 Python/PowerShell Agent）的**工业级双模 AI 引擎宿主**，并用独立外部进程通过真实 `stdio` 管道和真实 `TCP` Socket 完成从零搭建 3D 场景、写并执行 Lua、截真图验证像素、Undo/Redo 回滚、保存重载 `.mscene` 并优雅关停的全流程实战验收！
 
 ---
 
@@ -22,7 +21,7 @@
 
 ### 新增文件
 1. `MahoV2/Scripts/McpClientSmokeTest.ps1`（独立的外部进程真 MCP 客户端测试脚本：同时覆盖 **Mode A `--mcp-stdio --headless` 子进程管道实战** 和 **Mode B `--mcp-port=0` / `--mcp-port=19842` 外部 TCP 实时预览窗实战**！）
-2. `MahoV2/docs/MCP_CLIENT_GUIDE.md`（给人类和 AI Agent 的极简接入指南：给出直接可贴进 Claude / Cursor / DSH MCP 配置的 JSON 片段 + 全部 26 个工具速查表 + 6 个资源 URI 说明）
+2. `MahoV2/docs/MCP_CLIENT_GUIDE.md`（给人类和 AI Agent 的极简接入指南：给出直接可贴进 Claude / Cursor MCP 配置的 JSON 片段 + 全部 26 个工具速查表 + 6 个资源 URI 说明）
 
 ### 修改文件
 1. `MahoV2/Plugins/Common/Log/Public/Log/ILog.h` & `Private/LogModule.cpp`：

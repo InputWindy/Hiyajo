@@ -1,6 +1,5 @@
 # MahoV2 — 机制插件 `Script` + Lua 5.4 语言后端插件 `LuaScript` 执行文档
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **设计对齐**：严格继承老 Maho [Script.h](<Plugins/GameEngine/EngineCore/Script/Public/Script.h>) 的「多语言抽象主机 + 可插拔语言后端」思想，同时彻底消除老架构的 3 处遗留债（`TMulticastEvent` Delegate、`new sol::object` 跨 DLL 裸指针 `delete`、把 `sol2/lua` 泄露到 `Public` 与调用方链接图里），100% 贴合 MahoV2 刚刚纯化完成的「引擎纯机制 + 零三方头泄露 + 值句柄」架构！
 
 ---
@@ -133,7 +132,7 @@ using FScriptNativeFn = TUniqueFunction<FScriptValue(std::span<const FScriptValu
 
 ### 2.2 `Plugins/LuaScript/Private/LuaScriptModule.cpp`（唯一含 Lua 5.4.7 + sol2 3.3.1 的 TU）
 - **沙箱安全库集合（对齐老 Maho）**：默认打开 `base, package, coroutine, string, table, math, utf8`（**不默认打开 `os` / `io` / `debug`**, 防止恶意脚本直接 `os.execute` 删文件）；
-- **UTF-8 路径安全**：用 `IPaths` 解析虚拟/物理路径，并用 UTF-8 `std::filesystem::path(char8_t...)` 读文件内容后交给 `Lua.safe_script(Source, ChunkName)`（彻底避免 MSVC 下 `safe_script_file` 遇到中文路径 `书架` 失败的经典大坑！）；
+- **UTF-8 路径安全**：用 `IPaths` 解析虚拟/物理路径，并用 UTF-8 `std::filesystem::path(char8_t...)` 读文件内容后交给 `Lua.safe_script(Source, ChunkName)`（彻底避免 MSVC 下 `safe_script_file` 遇到非 ASCII 中文路径 失败的经典大坑！）；
 - **`package.path` 同步配置**：指向 `ScriptsDirectory/?.lua` 和 `ScriptsDirectory/?/init.lua`（同样支持 `require`）；
 - **原生函数桥接**：`RegisterNativeFunction(Module, Name, Fn)` 把 `FScriptNativeFn` 存在后端自己的表里，并在 `sol::state` 中注册一个 variadic lambda (`sol::variadic_args`)，把每个 Lua 参数转成 `FScriptValue` 调 `Fn`，再把返回的 `FScriptValue` 推回 Lua；
 - **错误捕获绝不抛未处理异常/崩溃**：所有 `safe_script` / `sol::protected_function` 调用均检查 `.valid()`，失败时记录 `MAHO_LOG_ERROR("LuaScript", ...)` 并在 `FScriptCallResult::ErrorMessage` 返回精准 Lua 报错栈信息；

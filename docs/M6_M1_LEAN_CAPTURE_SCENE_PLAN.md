@@ -1,6 +1,5 @@
 # MahoV2 — AI-Native MCP 路线 M1 执行文档（砍重型 ImGui 编辑器壳 + 瘦身 Game UI + `ReadbackTexture` PNG 截屏 + `.mscene` 场景序列化 & PlayMode）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：为 AI-Native MCP 引擎架构完成关键减负与三大核心前置能力：
 > 1. **砍掉重型 ImGui 编辑器面板壳，保留清爽的游戏 UI 系统**：
 >    - 彻底删除 `EditorCore`、`EditorViewport`、`EditorInspector`、`EditorConsole`、`EditorPlugins` 5 个重型 ImGui 编辑器面板插件与 `Samples/EditorApp`（留作 M3 升级为轻量 `MahoAgentHost`；本步先保留或新建极简 `Samples/AgentHost` 验证 Editor 预设与 `AssimpImporter`！——**本步直接用 `Samples/AgentHost`（产物 `MahoAgentHost.exe`，仅 `MAHO_TARGET_TYPE == Editor` 构建）替代旧 `Samples/EditorApp`，同时删除 `Samples/EditorApp`！**）；

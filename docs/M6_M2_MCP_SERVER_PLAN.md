@@ -1,6 +1,5 @@
 # MahoV2 — AI-Native MCP 路线 M2 执行文档（内置标准 MCP 服务端插件 `MahoMCP.dll`, `TYPE Editor`）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：零三方依赖地实现符合 **Model Context Protocol（MCP，JSON-RPC 2.0）** 规范的引擎内置服务端插件 **`Projects/DefaultGame/Plugins/Editor/MahoMCP/`（`MahoMCP.dll`，`TYPE Editor`）**，支持 **3 种传输形态（`stdio` 换行 JSON-RPC、`localhost TCP` 换行 JSON-RPC、`ProcessJsonRpc` 同进程直调）**，后台传输线程收包入队、主循环帧安全点 `PumpRequests()` 执行（彻底零并发竞争！），全面暴露 **5 组 AI 工具（20+ 个原子工具）与 6 个 MCP 只读资源**，并把所有场景修改自动纳入 `Transaction` 事务栈以支持 AI 安全回滚。
 
 ---
@@ -67,7 +66,7 @@ class IMCPService
 public:
 	virtual ~IMCPService() = default;
 
-	/// @brief 启动 stdio 换行 JSON-RPC 2.0 监听线程（供 DSH / Claude / Cursor 直接子进程挂载）。
+	/// @brief 启动 stdio 换行 JSON-RPC 2.0 监听线程（供 Claude / Cursor 直接子进程挂载）。
 	virtual bool StartStdio() = 0;
 
 	/// @brief 启动本地回环 (127.0.0.1) TCP JSON-RPC 2.0 服务端；Port == 0 自动分配可用端口。

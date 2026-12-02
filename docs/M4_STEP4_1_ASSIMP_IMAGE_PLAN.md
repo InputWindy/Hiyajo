@@ -1,6 +1,5 @@
 # MahoV2 — M4 Step 4.1 执行文档（接入 Assimp + stb_image 导入库 + `.masset` 引擎原生资产容器）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：把 **Assimp（模型导入库）** 和 **`stb_image` + `stb_image_write`（跨平台全格式图像导入/导出库）** 接入 MahoV2，并同步把 UE 风格的 **`.masset` 统一引擎原生资产容器（带 `FAssetGuid` + 依赖表）** 落地，使任意 DCC 文件（`.glb`/`.gltf`/`.fbx`/`.obj`/`.png`/`.jpg`/`.tga`/`.bmp`/`.hdr`）都能被一键导入拆解为引擎原生 `.masset` 文件落盘到 `Content/`，再由 Runtime / Editor 无 Assimp 依赖直接异步加载！  
 > **本阶段不做**：不做双击打开资产细节/3D 预览面板，不做 Content Browser 拖入 Viewport UI（留作下一步 Step 4.2）。
 

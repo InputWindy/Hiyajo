@@ -1,6 +1,5 @@
 # MahoV2 — M3 Step 3.4 终极收官执行文档（`Samples/EditorApp/` + 完整端到端回归 + M3 文档定稿）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`。  
 > **目标**：把 Step 3.3 的最小原型 `Samples/EditorDemo/` 升级打磨为正式的 **`Samples/EditorApp/`（`MahoEditorApp.exe`，仅 `MAHO_TARGET_TYPE == Editor` 构建）**，补齐异步资产导入、Chrome Trace、面板交互闭环测试与完整 M3 文档，并完成全 5 矩阵终极回归。  
 > **红线**：严禁改 `Engine/Core/` 与 `Engine/Runtime/`；零跨插件 `.lib` 导入；`runtime` 构建产物目录绝对零 `Editor*.dll` / `MahoEditorApp.exe`；全 5 矩阵 0 Error / 0 Warning / 0 Validation Error / 0 Failures。
 

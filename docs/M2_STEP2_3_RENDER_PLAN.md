@@ -1,6 +1,5 @@
 # MahoV2 — M2 第三阶段（Step 2.3：`Render.dll` 扁平 RDG + `MeshFeature.dll` + `Samples/Scene3DDemo/`）执行文档
 
-> **目标读者**：新开窗口的 AI / 开发者（或 `architect-delegate-ds` 派发的 `deepseek-v4.1-flash` 执行上下文）。  
 > **前置基线**：Step 2.1（接口冻结 + `World.dll`）、插件边界重构（`Engine/` 纯底座 + 顶层 `Plugins/`）以及 Step 2.2（`RHI.dll` Desktop Vulkan 1.3 + Mobile Vulkan 1.1 双轨后端 + `MahoRHIDemo`）均已通过全 5 矩阵验收。  
 > **本阶段目标**：完成 M2 里程碑端到端闭环：
 > 1. **顺手收口 Step 2.2 验收的 3 处小瑕疵**（`FVulkanResourceManager::Shutdown` 活跃句柄兜底释放、`RecordImageBarrier` 多 mip 范围、`FVulkanSwapchain::Initialize` 传入 `ReadVSyncRequest()`）；

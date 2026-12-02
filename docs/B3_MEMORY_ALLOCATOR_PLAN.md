@@ -1,6 +1,5 @@
 # MahoV2 — 架构底座 B3 执行文档（确定性内存底座：`Engine/Core/Memory` + 全 DLL 统一 `operator new` 接管 + `FFrameArena` / `FPoolAllocator`）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：在 `Engine/Core` 建立工业级双层内存分配体系：
 > 1. **底层全局统一分配器 `FMemory`（`MahoCore.dll` 导出唯一真源）**：可插拔 `IMalloc` 后端 + 线程本地 `FScopedMemoryTag` 作用域记账 + 原子分 Tag 实时字节/峰值/分配计数统计（Shipping 零统计开销）+ 经由 `cmake/MahoPlugin.cmake` 给**全进程所有自研 DLL 与 EXE 统一注入 `GlobalNewOverride.cpp`**，彻底消除 Windows 多 DLL 跨边界 `new/delete` 堆错配风险；
 > 2. **上层专用策略分配器**：

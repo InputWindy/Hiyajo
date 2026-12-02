@@ -1,6 +1,5 @@
 # MahoV2 — M4 Step 4.1.5 执行文档（顶点数据流 + 顶点工厂 `IVertexFactory` + SoA `FStaticMeshAsset` 改造）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：彻底移除 `IRender.h` 中硬编码的单流 `FStaticMeshVertex` 与 `FStaticMeshBuffers`，升级为 UE 风格的 **多流 `FMeshGeometry` + 可扩展顶点工厂 `IVertexFactory`（内置 `FLocalVertexFactory`）**，并同步把 CPU 侧 `FStaticMeshAsset` 与 `.masset` 升级为 **SoA 分流格式（`Positions` / `Normals` / `Tangents` / `UV0`）**，让 Assimp 算出的 `Tangent` 全链路直通 GPU 顶点流！
 
 ---

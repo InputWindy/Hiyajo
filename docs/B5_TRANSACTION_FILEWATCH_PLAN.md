@@ -1,6 +1,5 @@
 # MahoV2 — 架构底座 B5 执行文档（事务撤销框架 `Plugins/Common/Transaction` + 目录文件监视器 `Plugins/Common/FileWatch` + 补齐 B4/B5 交付文档）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：完成五大底座收官之作 **B5**，同时在 `docs/M5_FOUNDATION_HANDOFF.md` 一并补录已实测通过的 B4 章节与 B5 章节：
 > 1. **纯机制事务/撤销框架 `Plugins/Common/Transaction/`（`Transaction.dll` + `Transaction.Interfaces`）**：
 >    - 与 `Reflect` + `Archive` 天然打通：既支持**通用自定义命令（`FTransactionAction { Do, Undo }`）**，又支持**反射对象自动快照差量事务（`RecordObjectBefore / RecordObjectAfter`）**——任何已反射的结构体（`FTransformComponent`、`FMaterialAsset` 等）无需手写 Undo 逻辑，一条命令自动获得多步 `Undo / Redo`、嵌套事务合并、最大历史栈限制与 AI 可读/可审计的 JSON 事务历史导出！
@@ -186,7 +185,7 @@ public:
      - 嵌套事务合并（外层 + 内层合并为 1 条 Undo）+ `FScopedTransaction` 未 `Commit` 离开作用域自动 `CancelTransaction()` 逆序回滚！
      - **与 `Reflect + Archive` 联动**：对已反射的 `FTransformComponent`（或测试结构体）修改 Position/Scale，通过 `CaptureReflectedBefore` + `RecordReflectedChange` 记录，多步 `Undo()` / `Redo()` 精确恢复每一字段，且无变化修改自动忽略，`ExportHistoryJson()` 输出合法非空 JSON；
    - **`FileWatch` + 自动热重载端到端闭环验收**：
-     - 监听含中文路径的临时目录 `Saved/SandboxTest/书架/WatchTest`；
+     - 监听含中文路径的临时目录 `Saved/SandboxTest/<non-ascii>/WatchTest`；
      - 写出 1 个 `.lua` 脚本 + 1 个 `.masset` 资产 → 断言 `FileWatch->ReadEvents` 双独立游标都捕获到 `Added` 事件；
      - 在磁盘原地覆盖修改 `.lua` 返回值（`100 → 200`）与 `.masset` 载荷 → 轮询（上限 3 秒）`FileWatch->ReadEvents` 捕获 `Modified` 事件 → 按捕获到的路径自动调用 **`Script->ReloadModule(...)`** 与 **`Asset->ReloadAssetAsync(...)`** → 断言 Lua 脚本返回值立刻变成 `200`、资产载荷更新且收到 `Reloaded` 事件！
      - 删除测试文件捕获 `Removed` 事件 → `UnwatchAll()` 瞬时退出（< 200 ms）并清理临时目录！

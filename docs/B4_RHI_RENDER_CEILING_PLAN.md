@@ -1,6 +1,5 @@
 # MahoV2 — 架构底座 B4 执行文档（RHI/Render 工业上限补完：可释放几何句柄池 + Compute/SSBO/StorageImage + GPU Timestamp 剖析）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：补齐 `Plugins/RHI/` 与 `Plugins/Render/` 的最后 3 块工业级渲染底座能力（全在 Desktop 1.3 与 Mobile 1.1 双档同步实现且 0 Validation Error）：
 > 1. **可释放几何池（`DestroyMeshGeometry` + 代次安全复用）**：解决之前 `Render::UploadMeshGeometry` 显存只能随 `Shutdown` 释放的唯一真泄漏，联动 `RenderKit::ReleaseAssetMirror` 让网格镜像在资产 `Unloading` 时**真正释放全部 Vertex/Index GPU 缓冲**！
 > 2. **Compute Shader + Storage Buffer（SSBO）+ Storage Image + `Dispatch` + Buffer Readback**：让 RHI 和 Render 完整支持现代 GPU 计算管线（GPU 剔除、后处理、IBL 预滤波、粒子、Compute 蒙皮全部畅通无阻）；

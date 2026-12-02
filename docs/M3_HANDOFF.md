@@ -480,7 +480,7 @@ editor/Release    （同 runtime/Release 形态）
    返回 `VK_ERROR_OUT_OF_POOL_MEMORY`（pool 里没声明该类型），极易误判为「池太小」。
 3. **`std::sscanf` 在 `/W4` 下是 C4996**（弃用警告会把「0 warning」打破）：OBJ 解析改用
    `std::from_chars`，顺带获得 locale 无关性（OBJ 的 `.` 小数点不能受 C locale 影响）。
-4. **`%TEMP%` 可能是 8.3 短路径**：本机 `TEMP=C:\Users\LUCHUN~1\...`，用 `std::filesystem::temp_directory_path()`
+4. **`%TEMP%` 可能是 8.3 短路径**：本机 `TEMP=C:\Users\<USER>~1\...`，用 `std::filesystem::temp_directory_path()`
    拼出的路径在受限环境里 `ofstream` 打不开。测试临时文件因此写到 **`<exe>/Saved/AssetTest/`**
    （可执行文件旁边一定可写，插件 DLL 就在那里），并在退出时删除。
 5. **`IPaths::Resolve` 把入参当 UTF-8**（`PathFromUtf8`），而 `std::filesystem::path::string()` 给的是

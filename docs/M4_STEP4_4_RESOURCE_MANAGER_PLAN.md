@@ -1,6 +1,5 @@
 # MahoV2 — M4 Step 4.4 执行文档（独立中央资源管理器 Hub + 下游事件驱动镜像 Spoke）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **架构定位（工业界 Hub-and-Spoke 最佳实践）**：
 > - **中央资源管理器 Hub（`Plugins/Asset/Asset.dll`，纯引擎机制，零业务、零 GPU、零 `Delegate`）**：补齐运行期编解码注册表、依赖闭包流式加载包（`FAssetRequestHandle`）、引用计数自动卸载（`AddRef`/`ReleaseRef`）、热重载（`ReloadAssetAsync`）与多消费者游标生命周期事件流（`ReadLifecycleEvents`）；
 > - **下游业务/硬件镜像 Spoke（`StandardAssets` / `RenderKit` / `GameWorld`）**：`StandardAssets` 启动时向 Hub 注册 4 种标准类型编解码器；`RenderKit` 每帧消费 Hub 生命周期事件自动销毁/刷新 GPU 显存镜像；`GameWorld` 直接基于 Hub 加载包一键实例化整棵 Prefab 树。

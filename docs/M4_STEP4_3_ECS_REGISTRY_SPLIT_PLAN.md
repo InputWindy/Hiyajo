@@ -1,6 +1,5 @@
 # MahoV2 — M4 Step 4.3 执行文档（`Plugins/ECS` 纯多实例 Registry 机制 + `Projects/DefaultGame/Plugins/GameWorld` 项目特化世界）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：把原来的 `Plugins/World/` 彻底拆干净：
 > 1. 引擎机制层改名为 **`Plugins/ECS/`（`ECS.dll` + `ECS.Interfaces`）**，剥离全部 `World` / `IWorldSystem` / `EWorldSystemPhase` / `BuildFrame` 概念，只保留 EnTT/DOTS 风格的 **纯多实例数据容器 `IECSRegistry`** 与 **工厂 `IECSService`**（同一进程可自由创建任意多个隔离容器：编辑态、PIE、资产预览等）；
 > 2. 项目应用层新增 **`Projects/DefaultGame/Plugins/GameWorld/`（`GameWorld.dll` + `GameWorld.Interfaces`）**，基于 `IECSService` 特化为本项目真正的 `World`：托管默认/活跃 `IECSRegistry`（支持一键切换活动世界）、定义项目 `EGameWorldSystemPhase` 与 `IGameWorldSystem` 帧调度、并提供 `SpawnPrefab` 将 `.masset` 预制体层级实例化为 ECS 实体！

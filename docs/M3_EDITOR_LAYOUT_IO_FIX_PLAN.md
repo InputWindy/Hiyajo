@@ -1,6 +1,5 @@
 # MahoV2 — 编辑器渲染隔离、主 DockSpace 固定 Viewport 与 IO 接管修复执行文档
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **问题根因（对应用户反馈的 3 个缺陷）**：
 > 1. **Game 画面与 Editor UI 叠在一起**：此前 `UIFeature` 只有一个单 `ImGuiContext`，开启 Editor 后只切了 `RenderScope="Editor"`（Game UI 消失），且所有面板全部未停靠成浮动窗、铺满窗口叠加在一起；正确的老 Maho 架构是 **Game（3D + Game UI）渲染到独立的 Game RT（`ViewportColor`）**，**Editor（独立 `EditorContext`）渲染到主窗口 `SceneColor`（用 Editor 深色底板清屏）**，并在固定 `Viewport` 面板内通过 `UI::Image` 展示 `ViewportColor`。
 > 2. **`Viewport` 可被拖出、不是主 DockSpace**：此前 `UIFeature` 只调了裸 `DockSpaceOverViewport` 且从不调 `DockBuilder` / `SetNextWindowDockID`，也没锁死中心 `Viewport`，导致 `Viewport` 与其他面板全是浮动窗；正确行为是 **主全屏 DockSpace 承载固定嵌入中心节点的 `Viewport`（禁止拖出 `NoUndocking | NoMove | NoCollapse`），其余编辑器面板（Inspector / Console / Plugins）默认停靠并在 `Viewport` 周边 Dock**。

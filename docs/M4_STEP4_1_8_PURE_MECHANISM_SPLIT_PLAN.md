@@ -1,6 +1,5 @@
 # MahoV2 — 架构大纯化执行文档（`Asset` / `Render` 去应用层 + 引擎机制与项目插件彻底物理隔离）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **核心目标**：一口气完成两件彻底的架构净化：
 > 1. **彻底纯化 `Asset.dll` 与 `Render.dll`** —— 二者只保留纯粹的引擎机制，清除所有硬编码的具体资产格式（`stb_image`/OBJ/贴图/网格/材质/Prefab）、具体几何（Cube/Plane/Sphere）、具体顶点工厂（`FLocalVertexFactory`）、硬编码 GPU 镜像（`ResolveTextureAsset`/`ResolveMeshAsset`）、测试用 `TransientProbe` 与写死的编辑器 3-RT 拓扑；
 > 2. **引擎机制插件 vs 项目应用插件彻底物理隔离**：

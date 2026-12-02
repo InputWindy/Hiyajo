@@ -1,6 +1,5 @@
 # MahoV2 — M3 Step 3.3 执行文档（`Render` 独立 Viewport 靶 + `TYPE Editor` 框架与 4 个热插拔面板插件）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`。  
 > **红线**：
 > 1. 严禁修改 `Engine/Core/` 或 `Engine/Runtime/`；
 > 2. **全部 5 个编辑器插件必须标 `TYPE Editor`**（`runtime` 预设自动跳过，零编辑器产物）；

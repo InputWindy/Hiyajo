@@ -1,6 +1,5 @@
 # MahoV2 — 架构底座 B1 执行文档（虚拟文件系统 `Plugins/Common/VFS` + `.mpak` 打包挂载 + `Asset`/`LuaScript`/`Config` 收口）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：打造纯机制、零三方依赖的虚拟文件系统插件 **`Plugins/Common/VFS/`（`VFS.dll` + `VFS.Interfaces`）**，支持多挂载点优先级覆盖（`Physical` 物理目录、`Memory` 内存文件系统、`Pak` 只读 `.mpak` 归档包、`Custom` 外部自定义后端）与路径穿越防护，并将 `Asset`、`LuaScript`、`Config` 透明接入 VFS（保留 100% 物理路径向后兼容），打通 **「直接从 `.mpak` 包扫描 `.masset` 依赖树并按 GUID 异步加载 + 直接从 `.mpak` 加载 Lua 脚本」** 的工业级发包闭环。
 
 ---
@@ -14,7 +13,7 @@
    - `dumpbin /DEPENDENTS VFS.dll` 仅含 `MahoCore.dll + CRT + KERNEL32.dll`；
 3. **可选依赖不破坏精简测试**：
    - `Asset`、`LuaScript`、`Config` 仅将 `VFS.Interfaces` 加入 `PRIVATE_DEPS`，**不把 `"VFS"` 加入强制模块依赖数组**，运行期通过 `GetVFS()` 探测：当路径以 `'/'` 开头且 `GetVFS() != nullptr` 时走 VFS，否则走原有 `IPaths` / 物理文件系统，既有零 VFS 测试 100% 兼容！
-4. **全 UTF-8 路径安全**：所有物理文件路径转换一律走 `char8_t` 区间构造 + `u8string()`（完美支持含中文 `书架` 路径）；
+4. **全 UTF-8 路径安全**：所有物理文件路径转换一律走 `char8_t` 区间构造 + `u8string()`（完美支持含非 ASCII 中文路径 路径）；
 5. 类别命名用 **`Type`** 绝不用 `Kind`；全 5 构建矩阵（`runtime` D/R/S + `editor` D/R）**0 Error / 0 Warning / 0 Validation Error / 0 Validation Warning / 0 Failures**。
 
 ---
@@ -137,7 +136,7 @@ struct FVFSPakEntryInput
 ## 3. 验收清单（全部本机实测）
 
 1. **`MahoSandbox` 新增 `TestVFSPlugin()`（5 矩阵全绿）**：
-   - 物理目录挂载（含中文目录 `书架`）读写删枚举 + 路径穿越 `"/Content/../secret.txt"` 被拒；
+   - 物理目录挂载（含非 ASCII 中文目录）读写删枚举 + 路径穿越 `"/Content/../secret.txt"` 被拒；
    - `Memory` 挂载点读写删枚举 + 零落盘；
    - **优先级覆盖（Patch / Mod）**：底座 `Priority=0` + 补丁 `Priority=10` 挂载到同一 `"/Game"`，验证同名文件读到补丁内容、枚举去重且保留高优先级元信息、卸载补丁后自动回落底座内容！
    - **`.mpak` 打包、挂载与防篡改**：`BuildPakFile` 生成真实 `.mpak` → `MountPak("/Pak", ...)` 读全量与 `ReadFileRange` 片段校验 → 篡改 `.mpak` 中 1 字节后 `ReadFile` 校验失败返回 `false`；

@@ -134,7 +134,7 @@ struct FVFSPakEntryInput { std::string RelativePath; std::vector<std::byte> Byte
 
 ### 4.3 UTF-8 路径
 
-所有物理路径一律 `std::filesystem::path(char8_t 区间)` 构造 + `u8string()` 读回，绝不走 `path(std::string)`（那会按 ANSI 代码页解释，`书架` 目录会直接解析失败）。验收里真的在 `Saved/VFSTest/书架/Data/hero.txt` 上做了读 / 写 / 删 / 枚举。
+所有物理路径一律 `std::filesystem::path(char8_t 区间)` 构造 + `u8string()` 读回，绝不走 `path(std::string)`（那会按 ANSI 代码页解释，非 ASCII 中文目录会直接解析失败）。验收里真的在 `Saved/VFSTest/<non-ascii>/Data/hero.txt` 上做了读 / 写 / 删 / 枚举。
 
 ### 4.4 线程安全
 
@@ -177,7 +177,7 @@ struct FVFSPakEntryInput { std::string RelativePath; std::vector<std::byte> Byte
 
 | 组 | 覆盖 |
 | --- | --- |
-| ① `Physical`（含中文 `书架`） | 挂载 → `Exists` / `ReadFile` / `ReadTextFile` / `GetFileInfo`（size / `Physical` / `Priority 0` / 非只读）/ 递归枚举 / `WriteFile`（**真落盘**，父目录自动创建）/ `DeleteFile`（物理文件真的消失） |
+| ① `Physical`（含非 ASCII 中文路径） | 挂载 → `Exists` / `ReadFile` / `ReadTextFile` / `GetFileInfo`（size / `Physical` / `Priority 0` / 非只读）/ 递归枚举 / `WriteFile`（**真落盘**，父目录自动创建）/ `DeleteFile`（物理文件真的消失） |
 | ② 路径穿越 | `"/Content/../secret.txt"`（目标**真实存在**，证明拒的是路径不是缺文件）、路径中段 `..`、穿越写、穿越删、`.` 段、空路径、`"/"`、以及「穿越写之后根目录外没有新文件」 |
 | ③ `Memory` | 读写删枚举 + `GetFileInfo` 报 `Memory` + **磁盘上不存在对应文件**（零落盘） |
 | ④ 优先级（Patch / Mod） | 同挂 `/Game`（base 0 / patch 10）→ 读到 patch；only-base 文件仍可见；枚举**去重成 1 条**且元信息是 patch 的（`Priority 10`、size 10）；`Unmount(patch)` → 回落 base + `Priority 0`；重复 `Unmount` 返回 `false` |
@@ -1207,7 +1207,7 @@ virtual bool GetLastFrameGpuTimings(std::vector<FRDGPassGpuTiming>& OutTimings) 
 
 ## 39. TL;DR — B5 一句话结论
 
-**新增 `Transaction.dll`（`Plugins/Common/Transaction`）与 `FileWatch.dll`（`Plugins/Common/FileWatch`）两块纯机制底座，零三方、零 `Delegate`、零跨插件 `.lib`：`Transaction` 既接受调用方手写的 `FTransactionAction { DoFn, UndoFn }`，也接受**任意已反射结构体的 Before/After 二进制快照差量**——Undo 用 `Archive` 把 Before 反序列化回活对象、Redo 写 After，因此 `FTransformComponent` / `FMaterialAsset` / 测试结构体无需一行手写 Undo 代码就获得多步撤销、嵌套事务合并、`Redo` 栈自动清空、`MaxHistory` 裁剪、无变化差量自动忽略、`Cancel` 逆序回滚、`FScopedTransaction` RAII 未提交自动回滚，以及人类/AI 可审计的 `ExportHistoryJson()`；`FileWatch` 用 Win32 `ReadDirectoryChangesW` + `OVERLAPPED` + 手动重置 `StopEvent` + `CancelIoEx` 在独立轻量线程上异步监听目录（零轮询），路径全程 UTF-8 `char8_t`（`书架` 目录真机通过），内置按路径防抖（同一文件短时间连写合并成一条 `Modified`，创建后的首写仍报 `Added`），事件带全局单调序号、多消费者各自游标 `ReadEvents` 互不窃取，`Unwatch` / `UnwatchAll` 实测 **0.13–0.33 ms** 返回（5 格逐格测量：`Unwatch` 0.130 / 0.178 / 0.209 / 0.217 / 0.326 ms，`UnwatchAll` 0.065 / 0.097 / 0.120 / 0.121 / 0.205 ms）。两者在沙盒里拼成端到端自动热重载闭环：监听中文目录 → 覆盖磁盘 `.lua` 与 `.masset` → `FileWatch` 捕获 `Modified` → 按捕获到的路径调用 `Script->ReloadModule` 与 `Asset->ReloadAssetAsync` → Lua 返回值 `100 → 200`、资产载荷 `leaf-v1 → leaf-v2` 且收到 `Reloaded` 生命周期事件。**
+**新增 `Transaction.dll`（`Plugins/Common/Transaction`）与 `FileWatch.dll`（`Plugins/Common/FileWatch`）两块纯机制底座，零三方、零 `Delegate`、零跨插件 `.lib`：`Transaction` 既接受调用方手写的 `FTransactionAction { DoFn, UndoFn }`，也接受**任意已反射结构体的 Before/After 二进制快照差量**——Undo 用 `Archive` 把 Before 反序列化回活对象、Redo 写 After，因此 `FTransformComponent` / `FMaterialAsset` / 测试结构体无需一行手写 Undo 代码就获得多步撤销、嵌套事务合并、`Redo` 栈自动清空、`MaxHistory` 裁剪、无变化差量自动忽略、`Cancel` 逆序回滚、`FScopedTransaction` RAII 未提交自动回滚，以及人类/AI 可审计的 `ExportHistoryJson()`；`FileWatch` 用 Win32 `ReadDirectoryChangesW` + `OVERLAPPED` + 手动重置 `StopEvent` + `CancelIoEx` 在独立轻量线程上异步监听目录（零轮询），路径全程 UTF-8 `char8_t`（非 ASCII 中文目录真机通过），内置按路径防抖（同一文件短时间连写合并成一条 `Modified`，创建后的首写仍报 `Added`），事件带全局单调序号、多消费者各自游标 `ReadEvents` 互不窃取，`Unwatch` / `UnwatchAll` 实测 **0.13–0.33 ms** 返回（5 格逐格测量：`Unwatch` 0.130 / 0.178 / 0.209 / 0.217 / 0.326 ms，`UnwatchAll` 0.065 / 0.097 / 0.120 / 0.121 / 0.205 ms）。两者在沙盒里拼成端到端自动热重载闭环：监听中文目录 → 覆盖磁盘 `.lua` 与 `.masset` → `FileWatch` 捕获 `Modified` → 按捕获到的路径调用 `Script->ReloadModule` 与 `Asset->ReloadAssetAsync` → Lua 返回值 `100 → 200`、资产载荷 `leaf-v1 → leaf-v2` 且收到 `Reloaded` 生命周期事件。**
 
 真机结果：**全 5 矩阵 `--clean-first` 全量编译 0 Error / 0 Warning**，**48 个矩阵用例 × 2 轮 = 96 次可执行文件运行全部 exit 0 / 0 Failures / 0 Validation Error / 0 Validation Warning**（沙盒 Debug/Release **1412** 条、Shipping **1411** 条，其中 B5 新增 **133** 条），`dumpbin /DEPENDENTS` 逐格核查 `Transaction.dll` / `FileWatch.dll` **只有 `MahoCore.dll + CRT + KERNEL32.dll`**，`Engine/Core` + `Engine/Runtime` **45 个文件 SHA256 与 `build/redline_b3_after.sha256` 0 差异**，`build/runtime/bin` 零 `*Editor*` / `*Assimp*`。
 
@@ -1388,7 +1388,7 @@ struct FFileWatchEvent
 
 ### 43.4 UTF-8 与中文目录
 
-- 打开目录：`CreateFileW(path.wstring(), FILE_LIST_DIRECTORY, FILE_SHARE_READ|WRITE|DELETE, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OVERLAPPED)` —— 永远走宽字符，绝不让 `std::filesystem::path(std::string)` 按 ANSI 代码页解释 `书架`。
+- 打开目录：`CreateFileW(path.wstring(), FILE_LIST_DIRECTORY, FILE_SHARE_READ|WRITE|DELETE, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OVERLAPPED)` —— 永远走宽字符，绝不让 `std::filesystem::path(std::string)` 按 ANSI 代码页解释 `中文目录`。
 - 通知里的 `WCHAR` 名：`std::wstring → std::filesystem::path → u8string()`，再把 `\` 折成 `/`。
 - 事件路径是**绝对路径**（`root / relative` 再 `lexically_normal`），所以消费者可以直接拿它去 `ReloadModule` / `ReloadAssetAsync`。
 
@@ -1420,10 +1420,10 @@ struct FFileWatchEvent
 | ② 通用命令 | 三条命令（隐式一条动作事务）→ 三次 `Undo` 回落、两次 `Redo` 复原；`Undo` 后新提交**清空 redo**；`SetMaxHistory(3)` 后 5 次提交只剩最新 3 条且摘要 `id/label/actions` 正确、id 单调；空历史 `Undo/Redo` 返回 `false` |
 | ③ 嵌套 + RAII | 外层 + 内层各记录一条 → **内层 `Commit` 不入栈**、外层 `Commit` 只产生 **1 条** `ActionCount == 2` 的历史；一次 `Undo` 逆序回滚两条、一次 `Redo` 正序重放；`FScopedTransaction` 未 `Commit` 离开作用域 → **自动回滚且不留下历史条目**、`IsInTransaction() == false`；显式 `Commit` 的作用域保留改动；空事务 `Commit` 返回 `false` |
 | ④ 反射差量 | 沙盒自己 `TReflectTypeBuilder<FTransactionProbe>` 注册（含 2×`Vec3`、`float`、`std::string`）；两次编辑（Position / Scale+Label+Speed）分别 `CaptureReflectedBefore` + `RecordReflectedChange`；两次 `Undo` 逐字段复原、两次 `Redo` 逐字段重放；**无变化差量被忽略**且不增长历史；`ExportHistoryJson()` 合法非空、含 counts / depth / 每条 label 与 action 数；`ClearHistory` 后两张栈都空；探针类型反注册 |
-| ⑤ FileWatch Added + 双游标 | 真机在 `Saved/SandboxTest/B5Watch/书架/WatchTest`（**中文目录**）上 `WatchDirectory`；写 `.lua` + 导出 `.masset` → 3 秒内两个**独立游标**都拿到两个 `Added`，游标序列一致、事件数一致；游标已最新的再次 `ReadEvents` 返回空；每条事件 `Sequence > 0`；不存在的目录返回无效句柄 |
+| ⑤ FileWatch Added + 双游标 | 真机在 `Saved/SandboxTest/B5Watch/<non-ascii>/WatchTest`（**中文目录**）上 `WatchDirectory`；写 `.lua` + 导出 `.masset` → 3 秒内两个**独立游标**都拿到两个 `Added`，游标序列一致、事件数一致；游标已最新的再次 `ReadEvents` 返回空；每条事件 `Sequence > 0`；不存在的目录返回无效句柄 |
 | ⑥ 端到端自动热重载 | `LoadModule` 拿到 100；`ScanContentRoot` 索引 1 个 `.masset` + `RequestLoadAsync(Guid)` 得到 `leaf-v1/1`；**磁盘原地覆盖** `.lua`（100→200）与 `.masset`（`leaf-v2/42`）→ 轮询 3 秒内捕获 **`Modified`**（两条路径都用捕获到的路径，不是自己重算的）→ `Script->ReloadModule(捕获路径)` 后脚本返回 **200**、`Asset->ReloadAssetAsync` 后载荷变 **leaf-v2/42** 且收到 `Reloaded`（同一 handle/guid）、`GetState == Ready` |
 | ⑦ Removed + 退出时延 | 删除两个文件 → 3 秒内捕获两个 `Removed`；新建第二个监视后 `Unwatch` 实测 **< 20 ms**（5 格实测 0.130–0.326 ms）、重复 `Unwatch` 返回 `false`、`GetWatchCount()` 递减；`UnwatchAll` **< 200 ms**（5 格实测 0.065–0.205 ms）后计数为 0 |
-| ⑧ 卸载顺序 | `ReleaseModule` / `ReleaseLoadRequest` / `UnregisterAssetType` / `Asset->Shutdown()` 之后槽位数与 codec 数都为 0；`UninstallAll` 后两个服务与 `Reflect` / `Archive` 全部 `nullptr`；临时目录（含 `书架`）被删除 |
+| ⑧ 卸载顺序 | `ReleaseModule` / `ReleaseLoadRequest` / `UnregisterAssetType` / `Asset->Shutdown()` 之后槽位数与 codec 数都为 0；`UninstallAll` 后两个服务与 `Reflect` / `Archive` 全部 `nullptr`；临时目录（含非 ASCII 中文目录）被删除 |
 
 ---
 

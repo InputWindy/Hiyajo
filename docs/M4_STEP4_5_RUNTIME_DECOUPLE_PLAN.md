@@ -1,6 +1,5 @@
 # MahoV2 — M4 Step 4.5 执行文档（彻底解耦 `Engine/Runtime`：零 `Platform` / `Config` / `Log` 依赖）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`（经由 `architect-delegate-ds` 派发）。  
 > **目标**：把 `Engine/Runtime`（`MahoRuntime.dll`）中混入的所有插件概念（`Platform` 窗口创建/轮询/销毁、`Config` CVar 查找、`Log` 日志宏）彻底剥离，使 **`Engine/Runtime` 只依赖 `MahoCore`**，并恢复根 `CMakeLists.txt` 严格单向层次：`Engine/Core → Engine/Runtime → Plugins → Projects/DefaultGame → Samples`。
 
 ---

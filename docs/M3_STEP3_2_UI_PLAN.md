@@ -1,6 +1,5 @@
 # MahoV2 — M3 Step 3.2 执行文档（声明式组件树 `UI.dll` + 经由 `IRHI` 渲染的 `UIFeature.dll`）
 
-> **执行器**：`leihuo / deepseek-v4.1-flash`。  
 > **红线**：严禁改 `Engine/Core/` 与 `Engine/Runtime/`；**`UI.dll` 与其 `Public/UI/IUI.h` 绝对零 `<imgui.h>`、零 `Delegate`**；ImGui 1.91.9 Docking 源码仅隔离在 `MahoV2/ThirdParty/imgui/` 且仅供 `UIFeature.dll` `PRIVATE` 编译；**禁止使用 `imgui_impl_vulkan`**，必须纯经由 `IRHI` 渲染以天然支持 Desktop 1.3 + Mobile 1.1 双档；零跨插件 `.lib` 导入；用 `Type` 不用 `Kind`；全 5 矩阵 0 Error / 0 C++ Warning / 0 Validation Error。
 
 ---
