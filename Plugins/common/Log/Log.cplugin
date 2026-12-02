@@ -1,8 +1,0 @@
-{
-  "FileVersion": 1,
-  "Name": "Log",
-  "Description": "",
-  "Dependencies": [
-    "ConsoleVariable"
-  ]
-}

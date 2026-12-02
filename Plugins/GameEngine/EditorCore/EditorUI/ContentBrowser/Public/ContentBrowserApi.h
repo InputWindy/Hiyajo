@@ -1,9 +1,0 @@
-#pragma once
-
-#include <Core/Export.h>
-
-#ifdef MAHO_CONTENTBROWSER_MODULE_EXPORTS
-#	define MAHO_CONTENTBROWSER_API MAHO_EXPORT
-#else
-#	define MAHO_CONTENTBROWSER_API MAHO_IMPORT
-#endif

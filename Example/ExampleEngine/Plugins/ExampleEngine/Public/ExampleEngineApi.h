@@ -1,9 +1,0 @@
-#pragma once
-
-#include <Core/Export.h>
-
-#ifdef MAHO_EXAMPLEENGINE_MODULE_EXPORTS
-#	define MAHO_EXAMPLEENGINE_API MAHO_EXPORT
-#else
-#	define MAHO_EXAMPLEENGINE_API MAHO_IMPORT
-#endif

@@ -1,8 +1,0 @@
-{
-  "FileVersion": 1,
-  "Name": "TestLayerB",
-  "Description": "test layer for the TaskGraph sandbox",
-  "Dependencies": [
-    "TaskGraphTest"
-  ]
-}
